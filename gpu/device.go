@@ -1,0 +1,37 @@
+// Package gpu declares what gpuzap needs from a host: its devices, the
+// processes holding them, a way to cordon a device and a way to stop and
+// start systemd units. Vendors implement Host; package drain works on any Host.
+package gpu
+
+import "context"
+
+// Device is one GPU, the way a Node is one machine in Kubernetes.
+type Device interface {
+	// Info is what the device is. It does no I/O and cannot fail.
+	Info() DeviceInfo
+	// Health asks the driver whether the device works now: nil, or why not.
+	Health(ctx context.Context) error
+	// Reset resets the device and every other device in its reset group.
+	Reset(ctx context.Context) error
+}
+
+type DeviceInfo struct {
+	Name       string
+	Model      string
+	UUID       string
+	PCIAddress string
+	// ResetGroup is shared by every device that goes down when one of them is reset.
+	ResetGroup string
+	File       DeviceFile
+}
+
+// DeviceFile is the character device processes open to use a GPU, such as /dev/nvidia0.
+type DeviceFile struct {
+	Path  string
+	Major uint32
+	Minor uint32
+}
+
+type DeviceLister interface {
+	Devices(ctx context.Context) ([]Device, error)
+}
