@@ -32,7 +32,7 @@ make generate          # rebuild the eBPF objects after editing a *.bpf.c
 - A vendor is `vendors/<vendor>/host.go` plus one private package per GPU
   model under `vendors/<vendor>/internal/devices/`; copy
   `vendors/internal/skeleton`.
-- eBPF programs are C (`*.bpf.c`) compiled by `bpf2go`; commit the generated
+- eBPF programs are C (`*.bpf.c`) compiled by `bpf2go` through `go generate` (`make generate`); commit the generated
   `*_bpfel.go` and `*_bpfel.o`, which CI checks with `make check-generate`.
 - Never name a directory `vendor/`: Go treats it as vendored modules.
 - Reuse maintained libraries (cilium/ebpf, prometheus/procfs, go-systemd,

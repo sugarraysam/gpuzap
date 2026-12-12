@@ -4,6 +4,8 @@
 // (in a container, say) and a mapping whose fd was closed are both found.
 package holders
 
+//go:generate go tool -modfile=../../tools/go.mod bpf2go -cc $BPF2GO_CC -strip $BPF2GO_STRIP -tags linux -target bpfel -type record holders holders.bpf.c -- -I$BPF2GO_INCLUDE
+
 import (
 	"cmp"
 	"path"
