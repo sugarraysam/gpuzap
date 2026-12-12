@@ -149,6 +149,16 @@ func (s *State) Kill(pid int) error {
 	return nil
 }
 
+// StopContainer ends the processes of a container, as CRI StopContainer does.
+func (s *State) StopContainer(id string) error {
+	n := len(s.Processes)
+	s.Processes = slices.DeleteFunc(s.Processes, func(p Process) bool { return p.Container == id })
+	if len(s.Processes) == n {
+		return fmt.Errorf("no running container %s", id)
+	}
+	return nil
+}
+
 func (s *State) unit(name string) *Unit {
 	for i := range s.Units {
 		if s.Units[i].Name == name {

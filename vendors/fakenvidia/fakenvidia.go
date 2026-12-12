@@ -10,6 +10,7 @@ import (
 
 	"github.com/sugarraysam/gpuzap/gpu"
 	"github.com/sugarraysam/gpuzap/linux/lock"
+	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/containers"
 	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/cordon"
 	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/devices/h100"
 	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/holders"
@@ -34,6 +35,7 @@ type Host struct {
 	cordon.Cordoner
 	holders.Finder
 	units.Manager
+	containers.Runtime
 	lock.Locker
 
 	store machine.Store
@@ -45,6 +47,7 @@ func New(statePath string) Host {
 		Cordoner: cordon.Cordoner{Store: store},
 		Finder:   holders.Finder{Store: store},
 		Manager:  units.Manager{Store: store},
+		Runtime:  containers.Runtime{Store: store},
 		Path:     statePath + ".run.lock",
 		store:    store,
 	}

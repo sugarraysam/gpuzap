@@ -1,10 +1,14 @@
 // Package linux builds a gpu.Host from the Linux building blocks in its
-// subpackages: an eBPF cordon, BPF iterators that find holders, systemd
-// over D-Bus and a host lock. A vendor only brings its devices and its unit policy.
+// subpackages. A vendor only brings its devices and its unit policy.
 package linux
 
 import (
+	"context"
+	"errors"
+	"time"
+
 	"github.com/sugarraysam/gpuzap/gpu"
+	"github.com/sugarraysam/gpuzap/linux/containers"
 	"github.com/sugarraysam/gpuzap/linux/cordon"
 	"github.com/sugarraysam/gpuzap/linux/holders"
 	"github.com/sugarraysam/gpuzap/linux/lock"
@@ -19,11 +23,29 @@ type Host struct {
 	holders.Finder
 	units.Manager
 	lock.Locker
-	Policy gpu.UnitPolicy
+	// Containers is nil on a host without Kubernetes.
+	Containers containers.Runtime
+	Policy     gpu.UnitPolicy
 }
 
 func NewHost(devices gpu.DeviceLister, policy gpu.UnitPolicy) Host {
-	return Host{DeviceLister: devices, Finder: holders.NewFinder(), Policy: policy}
+	return Host{DeviceLister: devices, Finder: holders.NewFinder(), Containers: containers.Detect(), Policy: policy}
 }
 
 func (h Host) UnitPolicy() gpu.UnitPolicy { return h.Policy }
+
+// Holders finds the processes holding files, and the pod of each one in a container.
+func (h Host) Holders(ctx context.Context, files []gpu.DeviceFile) ([]gpu.Holder, error) {
+	found, err := h.Finder.Holders(ctx, files)
+	if err != nil {
+		return nil, err
+	}
+	return found, containers.Resolve(ctx, h.Containers, found)
+}
+
+func (h Host) StopContainer(ctx context.Context, id string, grace time.Duration) error {
+	if h.Containers == nil {
+		return errors.New("no Kubernetes container runtime on this host")
+	}
+	return h.Containers.StopContainer(ctx, id, grace)
+}
