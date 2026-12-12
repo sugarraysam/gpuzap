@@ -17,6 +17,8 @@ import (
 	"github.com/sugarraysam/gpuzap/gpu"
 )
 
+const exemptPrefix = "gpuzap-exempt-"
+
 func keyOf(f gpu.DeviceFile) cordonDevice { return cordonDevice{Major: f.Major, Minor: f.Minor} }
 
 // maps are the program's two pinned maps. A pinned cordoned map means the
@@ -94,7 +96,7 @@ func (c Cordoner) Exempt(_ context.Context) (func() error, error) {
 	if err != nil {
 		return nil, err
 	}
-	dir := filepath.Join(c.cgroup(), "gpuzap-exempt-"+strconv.Itoa(os.Getpid()))
+	dir := filepath.Join(c.cgroup(), exemptPrefix+strconv.Itoa(os.Getpid()))
 	if err := os.Mkdir(dir, 0o750); err != nil && !errors.Is(err, os.ErrExist) {
 		return nil, err
 	}
@@ -260,10 +262,73 @@ func (c Cordoner) attach(prog *ebpf.Program, m maps) error {
 
 // unloadIfUnused detaches the program once nothing is cordoned or exempt.
 func (c Cordoner) unloadIfUnused(m maps) error {
+	if err := c.prune(m); err != nil {
+		return err
+	}
 	if !empty[cordonDevice](m.cordoned) || !empty[uint64](m.exempt) {
 		return nil
 	}
 	return c.unpin("cordoned", "exempt", "link")
+}
+
+// prune drops the exemptions of runs that died while exempt. Under the pin
+// lock a live exempt run is inside its cgroup, so an empty one is stale.
+func (c Cordoner) prune(m maps) error {
+	dirs, err := filepath.Glob(filepath.Join(c.cgroup(), exemptPrefix+"*"))
+	if err != nil {
+		return err
+	}
+	live := map[uint64]bool{}
+	var errs []error
+	for _, dir := range dirs {
+		var st unix.Stat_t
+		if err := unix.Stat(dir, &st); err != nil {
+			errs = append(errs, err)
+			continue
+		}
+		populated, err := populated(dir)
+		switch {
+		case err != nil:
+			errs = append(errs, err)
+			live[st.Ino] = true
+		case populated:
+			live[st.Ino] = true
+		default:
+			if err := os.Remove(dir); err != nil && !errors.Is(err, os.ErrNotExist) {
+				errs = append(errs, err)
+			}
+		}
+	}
+	var (
+		id    uint64
+		v     uint8
+		stale []uint64
+	)
+	for iter := m.exempt.Iterate(); iter.Next(&id, &v); {
+		if !live[id] {
+			stale = append(stale, id)
+		}
+	}
+	for _, id := range stale {
+		if err := m.exempt.Delete(id); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// populated reports whether any process is in the cgroup at dir or below it.
+func populated(dir string) (bool, error) {
+	events, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
+	if err != nil {
+		return false, err
+	}
+	for line := range strings.SplitSeq(string(events), "\n") {
+		if v, ok := strings.CutPrefix(line, "populated "); ok {
+			return v != "0", nil
+		}
+	}
+	return false, fmt.Errorf("no populated line in %s/cgroup.events", dir)
 }
 
 // unpin removes pins in order; the program goes when its link pin does.

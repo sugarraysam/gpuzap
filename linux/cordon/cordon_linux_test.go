@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
@@ -22,7 +23,14 @@ import (
 // test can open a device from another cgroup without any other binary.
 const openEnv = "GPUZAP_TEST_OPEN"
 
+// sleepEnv makes the test binary wait to be killed, a process that keeps its
+// cgroup populated.
+const sleepEnv = "GPUZAP_TEST_SLEEP"
+
 func TestMain(m *testing.M) {
+	if os.Getenv(sleepEnv) != "" {
+		select {}
+	}
 	if path := os.Getenv(openEnv); path != "" {
 		_, err := unix.Open(path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 		fmt.Println(err)
@@ -209,5 +217,74 @@ func TestConcurrentRunsKeepEachOthersCordons(t *testing.T) {
 		require.ErrorIs(t, open(y.Path), unix.EBUSY)
 		require.NoError(t, b.Uncordon(ctx, y))
 		require.NoFileExists(t, filepath.Join(pins, "link"))
+	}
+}
+
+// crashedRun leaves what a run killed while exempt leaves: an exempt cgroup
+// and its id in the exempt map. With keepAlive a child it started still runs.
+func crashedRun(t *testing.T, c cordon.Cordoner, pid int, keepAlive bool) (dir string, kill func()) {
+	t.Helper()
+	dir = filepath.Join(c.Cgroup, "gpuzap-exempt-"+strconv.Itoa(pid))
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	t.Cleanup(func() { _ = unix.Rmdir(dir) })
+	var st unix.Stat_t
+	require.NoError(t, unix.Stat(dir, &st))
+	m, err := ebpf.LoadPinnedMap(filepath.Join(c.PinDir, "exempt"), nil)
+	require.NoError(t, err)
+	defer m.Close()
+	require.NoError(t, m.Update(st.Ino, uint8(1), ebpf.UpdateAny))
+	kill = func() {}
+	if !keepAlive {
+		return dir, kill
+	}
+	fd, err := os.Open(dir)
+	require.NoError(t, err)
+	defer fd.Close()
+	cmd := exec.CommandContext(t.Context(), os.Args[0])
+	cmd.Env = append(os.Environ(), sleepEnv+"=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(fd.Fd())}
+	require.NoError(t, cmd.Start())
+	kill = func() { _ = cmd.Process.Kill(); _ = cmd.Wait() }
+	t.Cleanup(kill)
+	return dir, kill
+}
+
+func TestUncordonPrunesExemptionsOfCrashedRuns(t *testing.T) {
+	tests := []struct {
+		name      string
+		keepAlive bool
+		noCgroup  bool
+		wantKept  bool
+	}{
+		{name: "an empty exempt cgroup is removed"},
+		{name: "an exempt id whose cgroup is gone is dropped", noCgroup: true},
+		{name: "an exempt cgroup with a live process stays", keepAlive: true, wantKept: true},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := fakeDevice(t, uint32(20+i))
+			ctx := t.Context()
+			c := cordon.Cordoner{PinDir: mount(t, "bpf"), Cgroup: cgroupRoot(t)}
+			t.Cleanup(func() { _ = c.Uncordon(ctx, f) })
+			require.NoError(t, c.Cordon(ctx, f))
+			dir, kill := crashedRun(t, c, 4_000_000+i, tt.keepAlive)
+			if tt.noCgroup {
+				require.NoError(t, unix.Rmdir(dir))
+			}
+
+			require.NoError(t, c.Uncordon(ctx, f))
+			if !tt.wantKept {
+				require.NoDirExists(t, dir)
+				require.NoFileExists(t, filepath.Join(c.PinDir, "link"), "nothing left: the program is unloaded")
+				return
+			}
+			require.DirExists(t, dir)
+			require.FileExists(t, filepath.Join(c.PinDir, "link"), "a live exemption keeps the program")
+
+			kill()
+			require.NoError(t, c.Uncordon(ctx, f))
+			require.NoDirExists(t, dir)
+			require.NoFileExists(t, filepath.Join(c.PinDir, "link"))
+		})
 	}
 }
