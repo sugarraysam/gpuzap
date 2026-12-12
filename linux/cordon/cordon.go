@@ -5,6 +5,8 @@
 // through.
 package cordon
 
+//go:generate go tool -modfile=../../tools/go.mod bpf2go -cc $BPF2GO_CC -strip $BPF2GO_STRIP -tags linux -target bpfel -type device cordon cordon.bpf.c -- -I$BPF2GO_INCLUDE
+
 const (
 	DefaultPinDir = "/sys/fs/bpf/gpuzap"
 	DefaultCgroup = "/sys/fs/cgroup"

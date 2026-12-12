@@ -35,14 +35,12 @@ KERNELS ?= 6.6 6.8 6.12 6.18 stable
 test-kernel: ## Run the linux/ tests as root in a QEMU VM on each of KERNELS (needs docker, qemu)
 	for k in $(KERNELS); do sh hack/test-vm.sh $$k ./linux/... || exit 1; done
 
-# Apple clang has no BPF target, so the eBPF C is compiled by a pinned clang in
-# a container on every platform; CI checks the committed objects match.
-BPF_IMAGE := ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
-BPF_ARCH  := $(shell docker version -f '{{.Server.Arch}}' 2>/dev/null)
+# Apple clang has no BPF target, so go generate runs in a pinned Go image with
+# clang on every platform; CI checks the committed objects match.
+BPF_IMAGE := golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
 
 .PHONY: generate
-generate: ## Compile the eBPF C programs with bpf2go
-	CGO_ENABLED=0 GOOS=linux GOARCH=$(BPF_ARCH) $(GO) build -modfile=tools/go.mod -o bin/linux/bpf2go github.com/cilium/ebpf/cmd/bpf2go
+generate: ## Compile the eBPF C programs: go generate ./... in $(BPF_IMAGE)
 	docker run --rm -v "$(CURDIR):/src" -w /src $(BPF_IMAGE) sh hack/generate-bpf.sh
 
 .PHONY: check-generate
