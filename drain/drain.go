@@ -1,0 +1,308 @@
+// Package drain cordons, drains, uncordons and resets GPUs on any gpu.Host,
+// the way k8s.io/kubectl/pkg/drain does for nodes.
+package drain
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/sugarraysam/gpuzap/gpu"
+)
+
+type Helper struct {
+	Host gpu.Host
+	Out  io.Writer
+	// Timeout bounds how long Drain waits for evicted holders to let go.
+	Timeout      time.Duration
+	PollInterval time.Duration
+}
+
+type Action string
+
+const (
+	Keep  Action = "keep"
+	Evict Action = "evict"
+	Block Action = "block"
+)
+
+// Classify says what a drain does with a holder: vendor daemons stay, evictable
+// units stop, and anything else blocks the drain.
+func (h Helper) Classify(holder gpu.Holder) Action {
+	policy := h.Host.UnitPolicy()
+	switch {
+	case holder.Unit != "" && slices.Contains(policy.Keep, holder.Unit):
+		return Keep
+	case holder.Unit != "" && slices.Contains(policy.Evict, holder.Unit):
+		return Evict
+	default:
+		return Block
+	}
+}
+
+// BlockedError lists the holders a drain refuses to touch. The GPUs stay cordoned.
+type BlockedError struct {
+	Holders []string
+}
+
+func (e *BlockedError) Error() string {
+	return "cannot drain: " + strings.Join(e.Holders, "; ")
+}
+
+func (h Helper) Cordon(ctx context.Context, devices []gpu.Device) error {
+	for _, d := range devices {
+		info := d.Info()
+		cordoned, err := h.Host.Cordoned(ctx, info.File)
+		if err != nil {
+			return err
+		}
+		if cordoned {
+			h.printf("%s already cordoned\n", info.Name)
+			continue
+		}
+		if err := h.Host.Cordon(ctx, info.File); err != nil {
+			return fmt.Errorf("cordon %s: %w", info.Name, err)
+		}
+		h.printf("%s cordoned\n", info.Name)
+	}
+	return nil
+}
+
+// Uncordon reopens the devices and starts the evictable units again.
+func (h Helper) Uncordon(ctx context.Context, devices []gpu.Device) error {
+	for _, d := range devices {
+		info := d.Info()
+		if err := h.Host.Uncordon(ctx, info.File); err != nil {
+			return fmt.Errorf("uncordon %s: %w", info.Name, err)
+		}
+		h.printf("%s uncordoned\n", info.Name)
+	}
+	return h.startUnits(ctx)
+}
+
+// startUnits restarts what a drain evicted. The units skip cordoned devices.
+func (h Helper) startUnits(ctx context.Context) error {
+	for _, unit := range h.Host.UnitPolicy().Evict {
+		if err := h.Host.StartUnit(ctx, unit); err != nil {
+			return fmt.Errorf("start %s: %w", unit, err)
+		}
+	}
+	return nil
+}
+
+// Drain cordons the devices, stops the evictable units holding them and waits
+// until only kept holders remain. Any other holder refuses the drain.
+func (h Helper) Drain(ctx context.Context, devices []gpu.Device, dryRun bool) error {
+	if !dryRun {
+		if err := h.Cordon(ctx, devices); err != nil {
+			return err
+		}
+	}
+	holders, err := h.Host.Holders(ctx, files(devices))
+	if err != nil {
+		return err
+	}
+	var blocked, units []string
+	for _, holder := range holders {
+		switch h.Classify(holder) {
+		case Block:
+			blocked = append(blocked, describe(devices, holder))
+		case Evict:
+			if !slices.Contains(units, holder.Unit) {
+				units = append(units, holder.Unit)
+			}
+		case Keep:
+		}
+	}
+	if len(blocked) > 0 {
+		return &BlockedError{Holders: blocked}
+	}
+	for _, unit := range units {
+		if dryRun {
+			h.printf("evicting unit %s (dry run)\n", unit)
+			continue
+		}
+		h.printf("evicting unit %s\n", unit)
+		if err := h.Host.StopUnit(ctx, unit); err != nil {
+			return fmt.Errorf("stop %s: %w", unit, err)
+		}
+	}
+	if dryRun {
+		return nil
+	}
+	if err := h.waitReleased(ctx, devices); err != nil {
+		return err
+	}
+	for _, d := range devices {
+		h.printf("%s drained\n", d.Info().Name)
+	}
+	return nil
+}
+
+// Reset drains every device in the requested devices' reset groups, resets
+// each group, checks health and uncordons what this reset cordoned. A refusal
+// before the reset undoes the cordons; a failure after it leaves them, so
+// nothing lands on a GPU in an unknown state.
+func (h Helper) Reset(ctx context.Context, devices []gpu.Device, dryRun bool) error {
+	all, err := h.Host.Devices(ctx)
+	if err != nil {
+		return err
+	}
+	group := resetGroups(all, devices)
+	if len(group) > len(devices) {
+		h.printf("%s reset together: they share a reset group\n", names(group))
+	}
+	if dryRun {
+		if err := h.Drain(ctx, group, true); err != nil {
+			return err
+		}
+		h.printf("%s would be reset (dry run)\n", names(group))
+		return nil
+	}
+
+	var ours []gpu.Device
+	for _, d := range group {
+		cordoned, err := h.Host.Cordoned(ctx, d.Info().File)
+		if err != nil {
+			return err
+		}
+		if !cordoned {
+			ours = append(ours, d)
+		}
+	}
+	if err := h.Drain(ctx, group, false); err != nil {
+		return errors.Join(err, h.Uncordon(ctx, ours))
+	}
+
+	if err := h.resetAndCheck(ctx, group); err != nil {
+		return errors.Join(fmt.Errorf("%w (left cordoned)", err), h.startUnits(ctx))
+	}
+	if err := h.Uncordon(ctx, ours); err != nil {
+		return err
+	}
+	h.printf("%s reset\n", names(group))
+	return nil
+}
+
+// resetAndCheck runs exempt from the cordon, since the reset tool and the
+// health check may open the cordoned devices themselves.
+func (h Helper) resetAndCheck(ctx context.Context, group []gpu.Device) (err error) {
+	release, err := h.Host.Exempt(ctx)
+	if err != nil {
+		return fmt.Errorf("exempt gpuzap from the cordon: %w", err)
+	}
+	defer func() { err = errors.Join(err, release()) }()
+	reset := map[string]bool{}
+	for _, d := range group {
+		info := d.Info()
+		if reset[info.ResetGroup] {
+			continue
+		}
+		reset[info.ResetGroup] = true
+		if err := d.Reset(ctx); err != nil {
+			return fmt.Errorf("reset %s: %w", info.Name, err)
+		}
+	}
+	for _, d := range group {
+		if err := d.Health(ctx); err != nil {
+			return fmt.Errorf("%s unhealthy after reset: %w", d.Info().Name, err)
+		}
+	}
+	return nil
+}
+
+func (h Helper) waitReleased(ctx context.Context, devices []gpu.Device) error {
+	timeout, poll := h.Timeout, h.PollInterval
+	if timeout == 0 {
+		timeout = 30 * time.Second
+	}
+	if poll == 0 {
+		poll = 500 * time.Millisecond
+	}
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	for {
+		holders, err := h.Host.Holders(ctx, files(devices))
+		if err != nil {
+			return err
+		}
+		var left []string
+		for _, holder := range holders {
+			if h.Classify(holder) != Keep {
+				left = append(left, describe(devices, holder))
+			}
+		}
+		if len(left) == 0 {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("timed out after %s waiting for %s", timeout, strings.Join(left, "; "))
+		case <-time.After(poll):
+		}
+	}
+}
+
+func (h Helper) printf(format string, args ...any) {
+	if h.Out != nil {
+		fmt.Fprintf(h.Out, format, args...)
+	}
+}
+
+func resetGroups(all, devices []gpu.Device) []gpu.Device {
+	groups := map[string]bool{}
+	for _, d := range devices {
+		groups[d.Info().ResetGroup] = true
+	}
+	var out []gpu.Device
+	for _, d := range all {
+		if groups[d.Info().ResetGroup] {
+			out = append(out, d)
+		}
+	}
+	return out
+}
+
+func files(devices []gpu.Device) []gpu.DeviceFile {
+	out := make([]gpu.DeviceFile, len(devices))
+	for i, d := range devices {
+		out[i] = d.Info().File
+	}
+	return out
+}
+
+func names(devices []gpu.Device) string {
+	out := make([]string, len(devices))
+	for i, d := range devices {
+		out[i] = d.Info().Name
+	}
+	return strings.Join(out, ", ")
+}
+
+func describe(devices []gpu.Device, holder gpu.Holder) string {
+	name := holder.Path
+	for _, d := range devices {
+		if d.Info().File.Path == holder.Path {
+			name = d.Info().Name
+		}
+	}
+	s := fmt.Sprintf("%s held by pid %d (%s)", name, holder.PID, holder.Command)
+	switch {
+	case holder.Unit != "":
+		s += " in unit " + holder.Unit
+	case holder.Container != "":
+		s += " in container " + ShortID(holder.Container)
+	}
+	return s
+}
+
+func ShortID(container string) string {
+	if len(container) > 12 {
+		return container[:12]
+	}
+	return container
+}
