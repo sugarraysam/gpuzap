@@ -7,5 +7,6 @@ type Host interface {
 	HolderFinder
 	Cordoner
 	UnitManager
+	Locker
 	UnitPolicy() UnitPolicy
 }

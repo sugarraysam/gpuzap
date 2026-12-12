@@ -40,12 +40,13 @@ Every package outside `internal/` is public API and follows semver once tagged
 
 | Package | What you get |
 |---|---|
-| [`gpu`](gpu) | The interfaces: `Device`, `DeviceLister`, `HolderFinder`, `Cordoner`, `UnitManager`, `Host`. |
+| [`gpu`](gpu) | The interfaces: `Device`, `DeviceLister`, `HolderFinder`, `Cordoner`, `UnitManager`, `Locker`, `Host`. |
 | [`drain`](drain) | Cordon, drain, uncordon and reset on any `gpu.Host`. |
 | [`linux`](linux) | `NewHost`: a `gpu.Host` built from your `DeviceLister` and the Linux libraries below. |
 | [`linux/cordon`](linux/cordon) | `gpu.Cordoner`: an eBPF cgroup device program and a pinned map. |
 | [`linux/holders`](linux/holders) | `gpu.HolderFinder`: BPF task iterators find every open file and mapping of the device number. |
 | [`linux/units`](linux/units) | `gpu.UnitManager`: systemd over D-Bus. |
+| [`linux/lock`](linux/lock) | `gpu.Locker`: an flock on `/run/gpuzap/lock`, so two runs never overlap. |
 | [`vendors/nvidia`](vendors/nvidia), [`vendors/amd`](vendors/amd) | `New()` returns that vendor's `gpu.Host`; device discovery is not written yet. |
 | [`vendors/fakenvidia`](vendors/fakenvidia) | An emulated NVIDIA host for your own tests. |
 

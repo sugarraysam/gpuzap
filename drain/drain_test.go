@@ -246,6 +246,33 @@ func TestDrainThenUncordon(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestRunsWaitForTheHostLock(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error
+	}{
+		{name: "cordon", run: func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error { return h.Cordon(ctx, gpus) }},
+		{name: "drain", run: func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error { return h.Drain(ctx, gpus, false) }},
+		{name: "reset", run: func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error { return h.Reset(ctx, gpus, false) }},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEmulator(t, "h100")
+			unlock, err := e.host.Lock(t.Context())
+			require.NoError(t, err)
+
+			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+			defer cancel()
+			require.ErrorIs(t, tt.run(ctx, e.helper(), e.gpus("gpu3")), context.DeadlineExceeded)
+			require.Empty(t, e.cordoned(), "nothing changes while another run holds the lock")
+			require.Equal(t, []int{0, 0, 0, 0, 0, 0, 0, 0}, e.resets())
+
+			require.NoError(t, unlock())
+			require.NoError(t, tt.run(t.Context(), e.helper(), e.gpus("gpu3")))
+		})
+	}
+}
+
 // stuckUnits is a host whose units ignore a stop.
 type stuckUnits struct{ fakenvidia.Host }
 
