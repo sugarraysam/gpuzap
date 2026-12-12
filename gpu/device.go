@@ -20,7 +20,9 @@ type DeviceInfo struct {
 	Model      string
 	UUID       string
 	PCIAddress string
-	// ResetGroup is shared by every device that goes down when one of them is reset.
+	// ResetGroup is shared by every device that goes down when one of them
+	// is reset. Empty means the vendor does not know, and gpuzap will not
+	// reset the device.
 	ResetGroup string
 	File       DeviceFile
 }

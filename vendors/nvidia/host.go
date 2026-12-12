@@ -1,22 +1,56 @@
-// Package nvidia will run gpuzap on real NVIDIA GPUs. It already has the Linux host
-// wiring; device discovery and reset are not written yet.
+// Package nvidia runs gpuzap on NVIDIA GPUs. It lists them from the driver's
+// procfs files and resets them with nvidia-smi; see ASSUMPTIONS.md.
 package nvidia
 
 import (
 	"context"
-	"errors"
+	"io/fs"
+	"os"
+	"slices"
+	"strconv"
 
 	"github.com/sugarraysam/gpuzap/gpu"
 	"github.com/sugarraysam/gpuzap/linux"
+	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/devices/hopper"
+	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/devices/unknown"
+	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/discover"
+	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/smi"
 )
 
-var ErrNotImplemented = errors.New("nvidia: not implemented yet; use --vendor=fakenvidia")
+// major is the character device major of /dev/nvidiaN (ASSUMPTIONS.md N3).
+const major = 195
 
-func New() linux.Host { return linux.NewHost(devices{}, UnitPolicy()) }
+func New() linux.Host { return linux.NewHost(devices{root: os.DirFS("/")}, UnitPolicy()) }
 
-type devices struct{}
+type devices struct {
+	root fs.FS
+	smi  smi.Tool
+}
 
-func (devices) Devices(context.Context) ([]gpu.Device, error) { return nil, ErrNotImplemented }
+func (d devices) Devices(context.Context) ([]gpu.Device, error) {
+	found, err := discover.List(d.root)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]gpu.Device, 0, len(found))
+	for _, g := range found {
+		minor := strconv.FormatUint(uint64(g.Minor), 10)
+		info := gpu.DeviceInfo{
+			Name:       "gpu" + minor,
+			Model:      g.Model,
+			UUID:       g.UUID,
+			PCIAddress: g.PCIAddress,
+			File:       gpu.DeviceFile{Path: "/dev/nvidia" + minor, Major: major, Minor: g.Minor},
+		}
+		switch {
+		case slices.Contains(hopper.PCIDevices, g.PCIDevice):
+			out = append(out, hopper.New(info, d.smi))
+		default:
+			out = append(out, unknown.New(info, g, d.smi))
+		}
+	}
+	return out, nil
+}
 
 // UnitPolicy follows NVIDIA's reset procedure: stop DCGM, and leave
 // nvidia-persistenced and Fabric Manager running (fakenvidia ASSUMPTIONS.md A3, A6, A7).

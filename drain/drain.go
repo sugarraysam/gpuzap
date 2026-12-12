@@ -241,6 +241,11 @@ func (h Helper) Reset(ctx context.Context, devices []gpu.Device, dryRun bool) er
 }
 
 func (h Helper) reset(ctx context.Context, devices []gpu.Device, dryRun bool) error {
+	for _, d := range devices {
+		if d.Info().ResetGroup == "" {
+			return fmt.Errorf("cannot reset %s: which GPUs a reset takes down with it is unknown: %w", d.Info().Name, errors.ErrUnsupported)
+		}
+	}
 	all, err := h.Host.Devices(ctx)
 	if err != nil {
 		return err

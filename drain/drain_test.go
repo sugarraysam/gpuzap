@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -78,9 +79,9 @@ func (e *emulator) cordoned() []string {
 	return paths
 }
 
-func (e *emulator) unitActive(name string) bool {
+func (e *emulator) dcgmActive() bool {
 	e.t.Helper()
-	active, err := e.host.UnitActive(name)
+	active, err := e.host.UnitActive(fakenvidia.DCGM)
 	require.NoError(e.t, err)
 	return active
 }
@@ -226,7 +227,7 @@ func TestReset(t *testing.T) {
 			if tt.wantOut != "" {
 				require.Contains(t, e.out.String(), tt.wantOut)
 			}
-			require.True(t, e.unitActive(fakenvidia.DCGM), "dcgm runs again")
+			require.True(t, e.dcgmActive(), "dcgm runs again")
 		})
 	}
 }
@@ -237,12 +238,12 @@ func TestDrainThenUncordon(t *testing.T) {
 	h := e.helper()
 
 	require.NoError(t, h.Drain(ctx, e.gpus("gpu0"), false))
-	require.False(t, e.unitActive(fakenvidia.DCGM))
+	require.False(t, e.dcgmActive())
 	_, err := e.host.Hold(fakenvidia.Process{Command: "python"}, e.gpus("gpu0"))
 	require.ErrorIs(t, err, syscall.EBUSY, "a cordoned GPU refuses new opens")
 
 	require.NoError(t, h.Uncordon(ctx, e.gpus("gpu0")))
-	require.True(t, e.unitActive(fakenvidia.DCGM))
+	require.True(t, e.dcgmActive())
 	_, err = e.host.Hold(fakenvidia.Process{Command: "python"}, e.gpus("gpu0"))
 	require.NoError(t, err)
 }
@@ -354,6 +355,41 @@ func (d slowDevice) Reset(ctx context.Context) error {
 	cordoned, err := d.host.Cordoned(ctx, d.Info().File)
 	*d.host.stillClosed = cordoned
 	return errors.Join(err, d.Device.Reset(ctx))
+}
+
+// noGroup is a host whose vendor does not know any GPU's reset group.
+type noGroup struct{ fakenvidia.Host }
+
+func (h noGroup) Devices(ctx context.Context) ([]gpu.Device, error) {
+	all, err := h.Host.Devices(ctx)
+	for i, d := range all {
+		all[i] = ungrouped{d}
+	}
+	return all, err
+}
+
+type ungrouped struct{ gpu.Device }
+
+func (g ungrouped) Info() gpu.DeviceInfo {
+	info := g.Device.Info()
+	info.ResetGroup = ""
+	return info
+}
+
+func TestResetRefusesAnUnknownResetGroup(t *testing.T) {
+	for _, dryRun := range []bool{false, true} {
+		t.Run(fmt.Sprintf("dry run %v", dryRun), func(t *testing.T) {
+			e := newEmulator(t, "h100")
+			e.view = noGroup{e.host}
+
+			err := e.helper().Reset(t.Context(), e.gpus("gpu3"), dryRun)
+			require.ErrorIs(t, err, errors.ErrUnsupported)
+			require.ErrorContains(t, err, "cannot reset gpu3")
+			require.Empty(t, e.cordoned(), "refused before anything changed")
+			require.True(t, e.dcgmActive())
+			require.Equal(t, []int{0, 0, 0, 0, 0, 0, 0, 0}, e.resets())
+		})
+	}
 }
 
 func TestResetRenewsItsLease(t *testing.T) {
