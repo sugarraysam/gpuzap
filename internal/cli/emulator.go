@@ -49,14 +49,25 @@ func newEmulatorInit(o *options) *cobra.Command {
 }
 
 func newEmulatorHold(o *options) *cobra.Command {
-	var p fakenvidia.Process
+	var (
+		p         fakenvidia.Process
+		pod       string
+		podLabels map[string]string
+	)
 	cmd := &cobra.Command{
 		Use:   "hold GPU...",
 		Short: "Start a process that keeps GPUs open",
 		Example: `  gpuzap emulator hold gpu3 --container 4f1c2a --command python
-  gpuzap emulator hold gpu3 --unit my-agent.service`,
+  gpuzap emulator hold gpu3 --unit my-agent.service
+  gpuzap emulator hold gpu3 gpu4 --pod ml/trainer-0/trainer --labels app=trainer`,
 		Args: cobra.MinimumNArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if pod != "" {
+				var err error
+				if p.Pod, err = parsePod(pod, podLabels); err != nil {
+					return err
+				}
+			}
 			emu := o.emulator()
 			gpus, err := o.selectGPUs(cmd.Context(), emu, args)
 			if err != nil {
@@ -73,7 +84,10 @@ func newEmulatorHold(o *options) *cobra.Command {
 	cmd.Flags().StringVar(&p.Command, "command", "python", "process name")
 	cmd.Flags().StringVar(&p.Unit, "unit", "", "systemd unit the process runs in")
 	cmd.Flags().StringVar(&p.Container, "container", "", "container the process runs in")
+	cmd.Flags().StringVar(&pod, "pod", "", "Kubernetes pod the process runs in, as NAMESPACE/NAME/CONTAINER; the kubelet restarts it after a stop")
+	cmd.Flags().StringToStringVar(&podLabels, "labels", nil, "labels of the pod")
 	cmd.MarkFlagsMutuallyExclusive("unit", "container")
+	cmd.MarkFlagsMutuallyExclusive("unit", "pod")
 	return cmd
 }
 

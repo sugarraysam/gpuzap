@@ -51,16 +51,24 @@ func newDrain(o *options) *cobra.Command {
 	var (
 		dryRun  bool
 		timeout time.Duration
+		pods    podFlags
 	)
 	cmd := &cobra.Command{
 		Use:   "drain GPU... | all",
-		Short: "Cordon the GPUs and stop the units holding them; refuse if a workload holds them",
+		Short: "Cordon the GPUs and stop the units and evicted pods holding them; refuse if anything else holds them",
+		Example: `  gpuzap drain gpu3
+  gpuzap drain gpu3 --evict-pods ''                      # every pod on gpu3
+  gpuzap drain gpu3 --evict-pods app=trainer --keep-pods app=nvidia-driver`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return maintain(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+				if err := pods.apply(cmd, &h); err != nil {
+					return err
+				}
 				return h.Drain(cmd.Context(), gpus, dryRun)
 			})
 		},
 	}
+	pods.register(cmd, true)
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen and change nothing")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "how long to wait for holders to let go")
 	return cmd
@@ -70,16 +78,21 @@ func newReset(o *options) *cobra.Command {
 	var (
 		dryRun  bool
 		timeout time.Duration
+		pods    podFlags
 	)
 	cmd := &cobra.Command{
 		Use:   "reset GPU... | all",
 		Short: "Drain the GPUs and everything in their reset group, reset, check health, uncordon",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return maintain(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+				if err := pods.apply(cmd, &h); err != nil {
+					return err
+				}
 				return h.Reset(cmd.Context(), gpus, dryRun)
 			})
 		},
 	}
+	pods.register(cmd, true)
 	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen and change nothing")
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "how long to wait for holders to let go")
 	return cmd

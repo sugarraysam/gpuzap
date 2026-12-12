@@ -88,6 +88,8 @@ google.golang.org/grpc v1.86.0/go.mod h1:f7bX1I6BdLwkqJASE3AYJxCO7OojoaPuneadNRZ
 google.golang.org/protobuf v1.36.12 h1:pJOKDDOyeXErUroCihFAd5LQuwXBSpVnKGrj5o/fwxc=
 google.golang.org/protobuf v1.36.12/go.mod h1:HTf+CrKn2C3g5S8VImy6tdcUvCska2kB7j23XfzDpco=
 gopkg.in/check.v1 v0.0.0-20161208181325-20d25e280405/go.mod h1:Co6ibVJAznAaIkqp8huTwlJQCZ016jof/cbN4VW5Yz0=
+k8s.io/apimachinery v0.37.4 h1:3Rljh1RoRMWTDya7/vk7vK/7zlpatNpppTJxqktk6gs=
+k8s.io/apimachinery v0.37.4/go.mod h1:ochKhHwssTiiYVKb6zq5Y2QgPEob2IwB1J/TvEzgfwo=
 k8s.io/component-base v0.37.4 h1:7U3tZwn/beJPctAUFOC4qEETdVWW0zUR8cQFr8j0/tI=
 k8s.io/component-base v0.37.4/go.mod h1:TdaHNClaGbfaLL2E4jiEysREFKMwuCShA+qed5Wiy4o=
 k8s.io/cri-api v0.37.4 h1:tXpqkZ0aWd4p4amCBiep84ajPgir4S84x29YVGBgsSU=

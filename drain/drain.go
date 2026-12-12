@@ -13,6 +13,8 @@ import (
 	"sync"
 	"time"
 
+	"k8s.io/apimachinery/pkg/labels"
+
 	"github.com/sugarraysam/gpuzap/gpu"
 )
 
@@ -29,6 +31,43 @@ type Helper struct {
 	// Lease overrides DefaultLease. A running Drain or Reset renews its
 	// cordons every third of it; when the run ends they become permanent or go.
 	Lease time.Duration
+	// Pods picks the Kubernetes containers a drain stops or leaves.
+	Pods PodPolicy
+	// GracePeriod overrides each pod's terminationGracePeriodSeconds when above zero.
+	GracePeriod time.Duration
+}
+
+// DefaultGracePeriod is Kubernetes' default terminationGracePeriodSeconds.
+const DefaultGracePeriod = 30 * time.Second
+
+// PodPolicy picks Kubernetes containers by label selector, over the pod's
+// labels and the gpu.*Label keys. A nil selector picks nothing; Keep wins.
+// An evicted container restarts in place only under restartPolicy Always.
+type PodPolicy struct {
+	Evict labels.Selector
+	Keep  labels.Selector
+}
+
+func (p PodPolicy) classify(pod gpu.Pod) Action {
+	set := labels.Set{
+		gpu.PodNamespaceLabel:  pod.Namespace,
+		gpu.PodNameLabel:       pod.Name,
+		gpu.PodUIDLabel:        pod.UID,
+		gpu.ContainerNameLabel: pod.Container,
+	}
+	for k, v := range pod.Labels {
+		if _, kubelet := set[k]; !kubelet {
+			set[k] = v
+		}
+	}
+	switch {
+	case p.Keep != nil && p.Keep.Matches(set):
+		return Keep
+	case p.Evict != nil && p.Evict.Matches(set):
+		return Evict
+	default:
+		return Block
+	}
 }
 
 type Action string
@@ -40,8 +79,11 @@ const (
 )
 
 // Classify says what a drain does with a holder: vendor daemons stay, evictable
-// units stop, and anything else blocks the drain.
+// units and the pods Pods evicts stop, and anything else blocks the drain.
 func (h Helper) Classify(holder gpu.Holder) Action {
+	if holder.Pod != nil {
+		return h.Pods.classify(*holder.Pod)
+	}
 	policy := h.Host.UnitPolicy()
 	switch {
 	case holder.Unit != "" && slices.Contains(policy.Keep, holder.Unit):
@@ -185,19 +227,27 @@ func (h Helper) Drain(ctx context.Context, devices []gpu.Device, dryRun bool) er
 	})
 }
 
-// evict stops the evictable units holding the devices and waits for them to let go.
+// evict stops workloads before units, so monitoring daemons stop last.
 func (h Helper) evict(ctx context.Context, devices []gpu.Device, dryRun bool) error {
 	holders, err := h.Host.Holders(ctx, files(devices))
 	if err != nil {
 		return err
 	}
-	var blocked, units []string
+	var (
+		blocked, units []string
+		pods           []gpu.Holder
+	)
 	for _, holder := range holders {
 		switch h.Classify(holder) {
 		case Block:
 			blocked = append(blocked, describe(devices, holder))
 		case Evict:
-			if !slices.Contains(units, holder.Unit) {
+			switch {
+			case holder.Pod != nil:
+				if !slices.ContainsFunc(pods, func(p gpu.Holder) bool { return p.Container == holder.Container }) {
+					pods = append(pods, holder)
+				}
+			case !slices.Contains(units, holder.Unit):
 				units = append(units, holder.Unit)
 			}
 		case Keep:
@@ -205,6 +255,9 @@ func (h Helper) evict(ctx context.Context, devices []gpu.Device, dryRun bool) er
 	}
 	if len(blocked) > 0 {
 		return &BlockedError{Holders: blocked}
+	}
+	if err := h.stopContainers(ctx, pods, dryRun); err != nil {
+		return err
 	}
 	for _, unit := range units {
 		if dryRun {
@@ -226,6 +279,36 @@ func (h Helper) evict(ctx context.Context, devices []gpu.Device, dryRun bool) er
 		h.printf("%s drained\n", d.Info().Name)
 	}
 	return nil
+}
+
+func (h Helper) stopContainers(ctx context.Context, pods []gpu.Holder, dryRun bool) error {
+	var (
+		wg   sync.WaitGroup
+		mu   sync.Mutex
+		errs []error
+	)
+	for _, holder := range pods {
+		name := podName(*holder.Pod)
+		if dryRun {
+			h.printf("evicting %s (dry run)\n", name)
+			continue
+		}
+		h.printf("evicting %s; the kubelet restarts it in place\n", name)
+		grace := cmp.Or(h.GracePeriod, holder.Pod.GracePeriod, DefaultGracePeriod)
+		wg.Go(func() {
+			if err := h.Host.StopContainer(ctx, holder.Container, grace); err != nil {
+				mu.Lock()
+				errs = append(errs, fmt.Errorf("stop %s: %w", name, err))
+				mu.Unlock()
+			}
+		})
+	}
+	wg.Wait()
+	return errors.Join(errs...)
+}
+
+func podName(p gpu.Pod) string {
+	return "pod " + p.Namespace + "/" + p.Name + " container " + p.Container
 }
 
 // Reset drains every device in the requested devices' reset groups, resets
@@ -385,6 +468,8 @@ func describe(devices []gpu.Device, holder gpu.Holder) string {
 	switch {
 	case holder.Unit != "":
 		s += " in unit " + holder.Unit
+	case holder.Pod != nil:
+		s += " in " + podName(*holder.Pod)
 	case holder.Container != "":
 		s += " in container " + ShortID(holder.Container)
 	}
