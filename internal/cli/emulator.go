@@ -1,0 +1,149 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"strings"
+
+	"github.com/spf13/cobra"
+
+	"github.com/sugarraysam/gpuzap/vendors/fakenvidia"
+)
+
+func newEmulator(o *options) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:     "emulator",
+		Aliases: []string{"emu"},
+		Short:   "Drive the fakenvidia emulator: GPUs, holders, units and faults",
+		PersistentPreRun: func(*cobra.Command, []string) {
+			o.vendor = "fakenvidia"
+		},
+	}
+	cmd.AddCommand(newEmulatorInit(o), newEmulatorHold(o), newEmulatorRelease(o),
+		newEmulatorUnit(o, "start"), newEmulatorUnit(o, "stop"), newEmulatorFault(o))
+	return cmd
+}
+
+func (o *options) emulator() fakenvidia.Host { return fakenvidia.New(o.emulatorState) }
+
+func newEmulatorInit(o *options) *cobra.Command {
+	var (
+		model string
+		gpus  int
+	)
+	cmd := &cobra.Command{
+		Use:   "init",
+		Short: "Start over with a fresh HGX machine",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, _ []string) error {
+			if err := o.emulator().Init(model, gpus); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "emulating %d x %s in %s\n", gpus, model, o.emulatorState)
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&model, "model", fakenvidia.ModelH100, "GPU model: "+strings.Join(fakenvidia.Models(), ", "))
+	cmd.Flags().IntVar(&gpus, "gpus", 8, "number of GPUs")
+	return cmd
+}
+
+func newEmulatorHold(o *options) *cobra.Command {
+	var p fakenvidia.Process
+	cmd := &cobra.Command{
+		Use:   "hold GPU...",
+		Short: "Start a process that keeps GPUs open",
+		Example: `  gpuzap emulator hold gpu3 --container 4f1c2a --command python
+  gpuzap emulator hold gpu3 --unit my-agent.service`,
+		Args: cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			emu := o.emulator()
+			gpus, err := o.selectGPUs(cmd.Context(), emu, args)
+			if err != nil {
+				return err
+			}
+			pid, err := emu.Hold(p, gpus)
+			if err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "pid %d holds %s\n", pid, strings.Join(args, ", "))
+			return nil
+		},
+	}
+	cmd.Flags().StringVar(&p.Command, "command", "python", "process name")
+	cmd.Flags().StringVar(&p.Unit, "unit", "", "systemd unit the process runs in")
+	cmd.Flags().StringVar(&p.Container, "container", "", "container the process runs in")
+	cmd.MarkFlagsMutuallyExclusive("unit", "container")
+	return cmd
+}
+
+func newEmulatorRelease(o *options) *cobra.Command {
+	return &cobra.Command{
+		Use:   "release PID",
+		Short: "Stop a process started by hold",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			var pid int
+			if _, err := fmt.Sscan(args[0], &pid); err != nil {
+				return fmt.Errorf("pid %q: %w", args[0], err)
+			}
+			if err := o.emulator().Release(pid); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "pid %d released\n", pid)
+			return nil
+		},
+	}
+}
+
+func newEmulatorUnit(o *options, verb string) *cobra.Command {
+	return &cobra.Command{
+		Use:     verb + " UNIT",
+		Short:   strings.ToUpper(verb[:1]) + verb[1:] + " an emulated systemd unit",
+		Example: "  gpuzap emulator " + verb + " " + fakenvidia.FabricManager,
+		Args:    cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			emu, ctx := o.emulator(), cmd.Context()
+			run, done := emu.StartUnit, "started"
+			if verb == "stop" {
+				run, done = emu.StopUnit, "stopped"
+			}
+			if err := run(ctx, args[0]); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", args[0], done)
+			return nil
+		},
+	}
+}
+
+func newEmulatorFault(o *options) *cobra.Command {
+	var f fakenvidia.Fault
+	cmd := &cobra.Command{
+		Use:   "fault GPU",
+		Short: "Make a GPU unhealthy, broken, or fail its next reset",
+		Example: `  gpuzap emulator fault gpu3 --unhealthy    # cleared by a reset
+  gpuzap emulator fault gpu3 --broken       # survives a reset
+  gpuzap emulator fault gpu3 --fail-reset`,
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if f == (fakenvidia.Fault{}) {
+				return errors.New("set --unhealthy, --broken or --fail-reset")
+			}
+			emu := o.emulator()
+			gpus, err := o.selectGPUs(cmd.Context(), emu, args)
+			if err != nil {
+				return err
+			}
+			if err := emu.Inject(gpus[0], f); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s faulted\n", args[0])
+			return nil
+		},
+	}
+	cmd.Flags().BoolVar(&f.Unhealthy, "unhealthy", false, "fail health checks until the next reset")
+	cmd.Flags().BoolVar(&f.Broken, "broken", false, "fail health checks, even after a reset")
+	cmd.Flags().BoolVar(&f.FailReset, "fail-reset", false, "fail the next reset of this GPU")
+	return cmd
+}
