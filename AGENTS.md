@@ -1,0 +1,52 @@
+# AGENTS.md
+
+`gpuzap` cordons, drains and resets GPUs on one Linux host, the way `kubectl`
+cordons and drains nodes. See [README.md](README.md) for the layout.
+
+## Commands
+
+`make help` lists every target. CI runs `make ci`, `make check-generate`,
+`make test-root` and `make test-kernel` on each supported kernel.
+
+```bash
+make fmt               # gofumpt + goimports
+make lint              # golangci-lint
+make test              # go test -race
+make ci                # check-tidy lint test build build-linux vuln actionlint
+make test-root         # eBPF and systemd tests, as root, on Linux
+make test-kernel       # linux/ tests as root in QEMU on 6.6 … stable (HVF on macOS, KVM on Linux)
+make test-kernel KERNELS=6.6
+make generate          # rebuild the eBPF objects after editing a *.bpf.c
+```
+
+## Rules
+
+- gpuzap executes; it holds no policy. Whether and when to reset (Xid
+  catalogs, retry budgets, health heuristics) belongs to the caller. gpuzap does
+  what it is asked and returns an error when it cannot.
+- Public API is deliberate. Every package outside `internal/` is public:
+  `gpu` (interfaces and plain types only), `drain`, `linux/...`, and
+  `vendors/<vendor>` (just `New` and `UnitPolicy`). Anything else goes under
+  an `internal/` directory. Don't export a name a library user doesn't need.
+- No `pkg/` directory: public packages sit at the path users import.
+- A vendor is `vendors/<vendor>/host.go` plus one private package per GPU
+  model under `vendors/<vendor>/internal/devices/`; copy
+  `vendors/internal/skeleton`.
+- eBPF programs are C (`*.bpf.c`) compiled by `bpf2go`; commit the generated
+  `*_bpfel.go` and `*_bpfel.o`, which CI checks with `make check-generate`.
+- Never name a directory `vendor/`: Go treats it as vendored modules.
+- Reuse maintained libraries (cilium/ebpf, prometheus/procfs, go-systemd,
+  cobra, testify) before writing your own.
+- Every behaviour `fakenvidia` fakes has a row in its `ASSUMPTIONS.md` with a
+  public source, or is marked `unverified`.
+- The project is independent: no references to any company's internal
+  systems, hosts or tooling, in code, docs, commits or PRs.
+- Tests are table-driven and use testify's `require`.
+- Comments: none by default; one line when the code cannot carry the *why*.
+
+## Git
+
+`main` takes direct pushes from the owner, with no review required. Larger work goes
+through stacked PRs (`gh stack`). Commits are signed; subjects follow
+`<type>(gpuzap) <summary>` with `type` one of `feat fix docs refactor test chore
+perf build ci`.
