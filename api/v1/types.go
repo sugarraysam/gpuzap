@@ -183,6 +183,7 @@ const (
 	FailureUnknownHolder       FailureClass = "UnknownHolder"
 	FailureKernelHolder        FailureClass = "KernelHolder"
 	FailureDrainTimeout        FailureClass = "DrainTimeout"
+	FailureHostError           FailureClass = "HostError"
 
 	// Failures after the reset began: the GPUs stay cordoned.
 	FailureResetRejected      FailureClass = "ResetRejected"
