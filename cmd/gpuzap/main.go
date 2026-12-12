@@ -1,17 +1,13 @@
 package main
 
 import (
-	"fmt"
 	"os"
+
+	"github.com/sugarraysam/gpuzap/internal/cli"
 )
 
 var version = "dev"
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "version" {
-		fmt.Println(version)
-		return
-	}
-	fmt.Fprintln(os.Stderr, "usage: gpuzap version")
-	os.Exit(2)
+	os.Exit(cli.Execute(version, os.Args[1:], os.Stdout, os.Stderr))
 }

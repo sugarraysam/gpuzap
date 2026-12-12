@@ -77,7 +77,7 @@ func (e *Emulator) Domains(_ context.Context, gpus []v1.GPU) ([]v1.Domain, error
 	default:
 		out := make([]v1.Domain, len(gpus))
 		for i, g := range gpus {
-			out[i] = v1.Domain{ID: g.Name(), GPUs: []v1.BDF{g.BDF}, Reason: p.domainReason}
+			out[i] = v1.Domain{ID: string(g.BDF), GPUs: []v1.BDF{g.BDF}, Reason: p.domainReason}
 		}
 		return out, nil
 	}

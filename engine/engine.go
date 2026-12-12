@@ -560,7 +560,11 @@ func holdsAny(h v1.Holder, devs []v1.CharDev) bool {
 func describe(hs []v1.HolderStatus) string {
 	parts := make([]string, len(hs))
 	for i, h := range hs {
-		parts[i] = fmt.Sprintf("%s (pid %d %s) holds %s: %s", h.Owner(), h.PID, h.Comm, strings.Join(h.GPUs, ","), h.Decision.Reason)
+		who := fmt.Sprintf("%s (pid %d %s)", h.Owner(), h.PID, h.Comm)
+		if h.Kernel != "" {
+			who = h.Owner()
+		}
+		parts[i] = fmt.Sprintf("%s holds %s: %s", who, strings.Join(h.GPUs, ","), h.Decision.Reason)
 	}
 	return strings.Join(parts, "; ")
 }

@@ -9,7 +9,7 @@ one result.
 
 | Path | Owns |
 |---|---|
-| `api/v1/` | The JSON contract: data types only, no behaviour. Callers import this and nothing else. |
+| `api/v1/` | The JSON contract: data types and trivial accessors, no I/O. Callers import this and nothing else. |
 | `gpu/` | Vendor-neutral interfaces (`Vendor`, `Census`, `Gate`, `Evictor`, `Lock`) and GPU selection. |
 | `engine/` | The cordon → drain → reset → verify → restore flow and the holder policy. |
 | `emulator/` | A fake NVIDIA host that implements every `gpu` interface, with state on disk. |

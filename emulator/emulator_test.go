@@ -61,7 +61,7 @@ func TestDomains(t *testing.T) {
 		want    []v1.Domain
 		wantErr error
 	}{
-		{profile: "h100-hgx", want: []v1.Domain{{ID: "gpu/1", GPUs: []v1.BDF{"0000:2a:00.0"}}}},
+		{profile: "h100-hgx", want: []v1.Domain{{ID: "0000:2a:00.0", GPUs: []v1.BDF{"0000:2a:00.0"}}}},
 		{profile: "a100-hgx", want: []v1.Domain{{ID: "baseboard", GPUs: []v1.BDF{
 			"0000:18:00.0", "0000:2a:00.0", "0000:3a:00.0", "0000:5d:00.0",
 			"0000:9a:00.0", "0000:ab:00.0", "0000:ba:00.0", "0000:db:00.0",

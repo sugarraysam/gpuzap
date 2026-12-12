@@ -119,6 +119,11 @@ type HolderStatus struct {
 	Decision Decision `json:"decision"`
 }
 
+type HolderList struct {
+	TypeMeta
+	Items []HolderStatus `json:"items"`
+}
+
 // Eviction records a unit gpuzap stopped, so uncordon can start it again.
 type Eviction struct {
 	Unit string    `json:"unit"`
