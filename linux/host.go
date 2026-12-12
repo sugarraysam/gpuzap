@@ -25,14 +25,14 @@ type Host struct {
 	lock.Locker
 	// Containers is nil on a host without Kubernetes.
 	Containers containers.Runtime
-	Policy     gpu.UnitPolicy
+	Policy     gpu.HolderPolicy
 }
 
-func NewHost(devices gpu.DeviceLister, policy gpu.UnitPolicy) Host {
+func NewHost(devices gpu.DeviceLister, policy gpu.HolderPolicy) Host {
 	return Host{DeviceLister: devices, Finder: holders.NewFinder(), Containers: containers.Detect(), Policy: policy}
 }
 
-func (h Host) UnitPolicy() gpu.UnitPolicy { return h.Policy }
+func (h Host) HolderPolicy() gpu.HolderPolicy { return h.Policy }
 
 // Holders finds the processes holding files, and the pod of each one in a container.
 func (h Host) Holders(ctx context.Context, files []gpu.DeviceFile) ([]gpu.Holder, error) {

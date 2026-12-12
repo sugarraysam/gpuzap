@@ -23,11 +23,15 @@ func pod(namespace, name, container string, podLabels ...string) *gpu.Pod {
 	return p
 }
 
-func (e *emulator) runPod(p *gpu.Pod, gpus ...string) int {
+func (e *emulator) runPod(p *gpu.Pod, gpus ...string) {
 	e.t.Helper()
-	pid, err := e.host.Hold(fakenvidia.Process{Command: "python", Pod: p}, e.gpus(gpus...))
+	e.runInPod(p, "python", gpus...)
+}
+
+func (e *emulator) runInPod(p *gpu.Pod, command string, gpus ...string) {
+	e.t.Helper()
+	_, err := e.host.Hold(fakenvidia.Process{Command: command, Pod: p}, e.gpus(gpus...))
 	require.NoError(e.t, err)
-	return pid
 }
 
 // pods lists, as namespace/pod/container@gpuN, the pod containers holding each GPU.
@@ -61,7 +65,8 @@ func (e *emulator) crashLooping() []string {
 func TestDrainPods(t *testing.T) {
 	trainer := pod("ml", "trainer-0", "trainer", "app", "trainer")
 	inference := pod("serving", "inference-0", "server", "app", "inference")
-	driver := pod("gpu-system", "driver-x", "persistenced", "app", "driver")
+	monitor := pod("monitoring", "probe-x", "probe", "app", "probe")
+	driver := pod("gpu-operator", "nvidia-driver-daemonset-x", "nvidia-driver")
 	tests := []struct {
 		name             string
 		setup            func(e *emulator)
@@ -119,21 +124,27 @@ func TestDrainPods(t *testing.T) {
 			wantUncordoned:   []string{"ml/trainer-0/trainer@gpu3"},
 		},
 		{
-			name:   "a kept pod stays even when evict selects it too",
-			setup:  func(e *emulator) { e.runPod(driver, "all") },
-			policy: drain.PodPolicy{Evict: labels.Everything(), Keep: labels.SelectorFromSet(labels.Set{"app": "driver"})},
-			wantDrained: []string{
-				"gpu-system/driver-x/persistenced@gpu0", "gpu-system/driver-x/persistenced@gpu1",
-				"gpu-system/driver-x/persistenced@gpu2", "gpu-system/driver-x/persistenced@gpu3",
-				"gpu-system/driver-x/persistenced@gpu4", "gpu-system/driver-x/persistenced@gpu5",
-				"gpu-system/driver-x/persistenced@gpu6", "gpu-system/driver-x/persistenced@gpu7",
+			name:           "a kept pod stays even when evict selects it too",
+			setup:          func(e *emulator) { e.runPod(monitor, "gpu3") },
+			policy:         drain.PodPolicy{Evict: labels.Everything(), Keep: labels.SelectorFromSet(labels.Set{"app": "probe"})},
+			wantDrained:    []string{"monitoring/probe-x/probe@gpu3"},
+			wantUncordoned: []string{"monitoring/probe-x/probe@gpu3"},
+		},
+		{
+			name:           "the vendor's daemon stays in a driver container, its comm truncated",
+			setup:          func(e *emulator) { e.runInPod(driver, "nvidia-persiste", "gpu3") },
+			policy:         drain.PodPolicy{Evict: labels.Everything()},
+			wantDrained:    []string{"gpu-operator/nvidia-driver-daemonset-x/nvidia-driver@gpu3"},
+			wantUncordoned: []string{"gpu-operator/nvidia-driver-daemonset-x/nvidia-driver@gpu3"},
+		},
+		{
+			name: "a holder sharing a container with the vendor's daemon blocks the drain",
+			setup: func(e *emulator) {
+				e.runInPod(driver, "nvidia-persistenced", "gpu3")
+				e.runInPod(driver, "nvidia-smi", "gpu3")
 			},
-			wantUncordoned: []string{
-				"gpu-system/driver-x/persistenced@gpu0", "gpu-system/driver-x/persistenced@gpu1",
-				"gpu-system/driver-x/persistenced@gpu2", "gpu-system/driver-x/persistenced@gpu3",
-				"gpu-system/driver-x/persistenced@gpu4", "gpu-system/driver-x/persistenced@gpu5",
-				"gpu-system/driver-x/persistenced@gpu6", "gpu-system/driver-x/persistenced@gpu7",
-			},
+			policy:  drain.PodPolicy{Evict: labels.Everything()},
+			wantErr: "(nvidia-smi) in pod gpu-operator/nvidia-driver-daemonset-x container nvidia-driver, which shares its container with nvidia-persistenced",
 		},
 		{
 			name:           "dry run stops nothing",

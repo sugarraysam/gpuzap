@@ -14,10 +14,10 @@ import (
 
 var ErrNotImplemented = errors.New("skeleton: not implemented")
 
-func New() linux.Host { return linux.NewHost(devices{}, UnitPolicy()) }
+func New() linux.Host { return linux.NewHost(devices{}, HolderPolicy()) }
 
 type devices struct{}
 
 func (devices) Devices(context.Context) ([]gpu.Device, error) { return nil, ErrNotImplemented }
 
-func UnitPolicy() gpu.UnitPolicy { return gpu.UnitPolicy{} }
+func HolderPolicy() gpu.HolderPolicy { return gpu.HolderPolicy{} }

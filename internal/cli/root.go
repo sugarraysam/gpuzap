@@ -4,9 +4,12 @@ package cli
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -32,8 +35,8 @@ func New(version string) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: false,
 	}
-	root.PersistentFlags().StringVar(&o.vendor, "vendor", cmp.Or(os.Getenv("GPUZAP_VENDOR"), "nvidia"),
-		"GPU vendor: nvidia, amd or fakenvidia ($GPUZAP_VENDOR)")
+	root.PersistentFlags().StringVar(&o.vendor, "vendor", cmp.Or(os.Getenv("GPUZAP_VENDOR"), "auto"),
+		"GPU vendor: auto (the loaded driver's), nvidia, amd or fakenvidia ($GPUZAP_VENDOR)")
 	root.PersistentFlags().StringVar(&o.emulatorState, "emulator-state", cmp.Or(os.Getenv("GPUZAP_EMULATOR_STATE"), defaultStatePath()),
 		"state file of the fakenvidia emulator ($GPUZAP_EMULATOR_STATE)")
 	root.AddCommand(
@@ -45,7 +48,14 @@ func New(version string) *cobra.Command {
 }
 
 func (o *options) host() (gpu.Host, error) {
-	switch o.vendor {
+	vendor := o.vendor
+	if vendor == "auto" {
+		var err error
+		if vendor, err = detectVendor(os.DirFS("/")); err != nil {
+			return nil, err
+		}
+	}
+	switch vendor {
 	case "nvidia":
 		return nvidia.New(), nil
 	case "amd":
@@ -53,7 +63,29 @@ func (o *options) host() (gpu.Host, error) {
 	case "fakenvidia":
 		return fakenvidia.New(o.emulatorState), nil
 	default:
-		return nil, fmt.Errorf("unknown vendor %q: want nvidia, amd or fakenvidia", o.vendor)
+		return nil, fmt.Errorf("unknown vendor %q: want auto, nvidia, amd or fakenvidia", vendor)
+	}
+}
+
+var driverFiles = []struct{ vendor, path string }{
+	{"nvidia", "proc/driver/nvidia/gpus"},
+	{"amd", "sys/class/kfd/kfd/topology/nodes"},
+}
+
+func detectVendor(root fs.FS) (string, error) {
+	var found []string
+	for _, d := range driverFiles {
+		if _, err := fs.Stat(root, d.path); err == nil {
+			found = append(found, d.vendor)
+		}
+	}
+	switch len(found) {
+	case 1:
+		return found[0], nil
+	case 0:
+		return "", errors.New("no NVIDIA or AMD GPU driver loaded; pass --vendor")
+	default:
+		return "", fmt.Errorf("drivers of %s loaded; pass --vendor", strings.Join(found, " and "))
 	}
 }
 

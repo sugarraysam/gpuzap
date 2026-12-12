@@ -81,19 +81,25 @@ const (
 // Classify says what a drain does with a holder: vendor daemons stay, evictable
 // units and the pods Pods evicts stop, and anything else blocks the drain.
 func (h Helper) Classify(holder gpu.Holder) Action {
+	policy := h.Host.HolderPolicy()
+	if slices.ContainsFunc(policy.KeepCommands, func(name string) bool { return sameCommand(holder.Command, name) }) {
+		return Keep
+	}
 	if holder.Pod != nil {
 		return h.Pods.classify(*holder.Pod)
 	}
-	policy := h.Host.UnitPolicy()
-	switch {
-	case holder.Unit != "" && slices.Contains(policy.Keep, holder.Unit):
-		return Keep
-	case holder.Unit != "" && slices.Contains(policy.Evict, holder.Unit):
+	if holder.Unit != "" && slices.Contains(policy.StopUnits, holder.Unit) {
 		return Evict
-	default:
-		return Block
 	}
+	return Block
 }
+
+// sameCommand allows for the kernel truncating comm to 15 bytes.
+func sameCommand(comm, name string) bool {
+	return comm == name || len(comm) == commLen && strings.HasPrefix(name, comm)
+}
+
+const commLen = 15
 
 // BlockedError lists the holders a drain refuses to touch. The GPUs stay cordoned.
 type BlockedError struct {
@@ -203,7 +209,7 @@ func (h Helper) uncordon(ctx context.Context, devices []gpu.Device) error {
 
 // startUnits restarts what a drain evicted. The units skip cordoned devices.
 func (h Helper) startUnits(ctx context.Context) error {
-	for _, unit := range h.Host.UnitPolicy().Evict {
+	for _, unit := range h.Host.HolderPolicy().StopUnits {
 		if err := h.Host.StartUnit(ctx, unit); err != nil {
 			return fmt.Errorf("start %s: %w", unit, err)
 		}
@@ -237,12 +243,15 @@ func (h Helper) evict(ctx context.Context, devices []gpu.Device, dryRun bool) er
 		blocked, units []string
 		pods           []gpu.Holder
 	)
+	kept := keptContainers(h, holders)
 	for _, holder := range holders {
 		switch h.Classify(holder) {
 		case Block:
 			blocked = append(blocked, describe(devices, holder))
 		case Evict:
 			switch {
+			case holder.Pod != nil && kept[holder.Container] != "":
+				blocked = append(blocked, describe(devices, holder)+", which shares its container with "+kept[holder.Container])
 			case holder.Pod != nil:
 				if !slices.ContainsFunc(pods, func(p gpu.Holder) bool { return p.Container == holder.Container }) {
 					pods = append(pods, holder)
@@ -305,6 +314,17 @@ func (h Helper) stopContainers(ctx context.Context, pods []gpu.Holder, dryRun bo
 	}
 	wg.Wait()
 	return errors.Join(errs...)
+}
+
+// keptContainers: stopping a driver container unloads the driver for every GPU (fakenvidia ASSUMPTIONS.md A17).
+func keptContainers(h Helper, holders []gpu.Holder) map[string]string {
+	kept := map[string]string{}
+	for _, holder := range holders {
+		if holder.Container != "" && h.Classify(holder) == Keep {
+			kept[holder.Container] = holder.Command
+		}
+	}
+	return kept
 }
 
 func podName(p gpu.Pod) string {

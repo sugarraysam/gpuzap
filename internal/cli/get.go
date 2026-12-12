@@ -30,7 +30,7 @@ func newGet(o *options) *cobra.Command {
 			case "gpus", "gpu":
 				return getGPUs(cmd, h)
 			case "holders", "holder":
-				if err := pods.apply(cmd, &h); err != nil {
+				if err := pods.apply(&h); err != nil {
 					return err
 				}
 				return getHolders(cmd, h, args[1:])

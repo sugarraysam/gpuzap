@@ -48,20 +48,32 @@ func TestPodScenario(t *testing.T) {
 		{args: "emulator hold gpu3 --pod ml/trainer-0/trainer --labels app=trainer", want: []string{"pid 1002 holds gpu3"}},
 		{args: "emulator hold gpu5 --pod serving/inference-0/server --labels app=inference", want: []string{"pid 1003 holds gpu5"}},
 		{args: "emulator hold gpu3 --pod ml/trainer-0", wantErr: "want NAMESPACE/NAME/CONTAINER"},
-		{args: "get holders gpu3", want: []string{"ml/trainer-0/trainer   block"}},
-		{args: "get holders gpu3 --evict-pods app=trainer", want: []string{"ml/trainer-0/trainer   evict"}},
-		{args: "drain gpu3", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer"},
-		{args: "drain gpu3 --evict-pods app=inference", wantErr: "in pod ml/trainer-0 container trainer"},
+		{args: "get holders gpu3", want: []string{"ml/trainer-0/trainer   evict"}},
+		{args: "get holders gpu3 --evict-pods app=inference", want: []string{"ml/trainer-0/trainer   block"}},
+		{args: "drain gpu3 --evict-pods app=inference", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer"},
 		{args: "drain gpu3 --evict-pods app=(", wantErr: "--evict-pods"},
 		{args: "uncordon gpu3", want: []string{"gpu3 uncordoned"}},
-		{args: "reset gpu3 --evict-pods app=trainer --dry-run", want: []string{
+		{args: "reset gpu3 --dry-run", want: []string{
 			"evicting pod ml/trainer-0 container trainer (dry run)", "gpu3 would be reset (dry run)",
 		}},
-		{args: "reset gpu3 --evict-pods app=trainer --grace-period 1s", want: []string{
+		{args: "reset gpu3 --grace-period 1s", want: []string{
 			"evicting pod ml/trainer-0 container trainer; the kubelet restarts it in place",
 			"evicting unit nvidia-dcgm.service", "gpu3 reset",
 		}},
 		{args: "get holders", want: []string{"gpu3   1004   python", "ml/trainer-0/trainer", "gpu5   1003   python"}},
+	})
+}
+
+func TestDriverContainerScenario(t *testing.T) {
+	const driver = "--pod gpu-operator/nvidia-driver-daemonset-x/nvidia-driver"
+	run(t, []step{
+		{args: "emulator init --gpus 8", want: []string{"emulating 8 x h100"}},
+		{args: "emulator unit stop nvidia-persistenced.service"},
+		{args: "emulator hold gpu3 gpu5 --command nvidia-persistenced " + driver, want: []string{"pid 1002 holds gpu3, gpu5"}},
+		{args: "get holders gpu3", want: []string{"gpu-operator/nvidia-driver-daemonset-x/nvidia-driver   keep"}},
+		{args: "reset gpu3", want: []string{"evicting unit nvidia-dcgm.service", "gpu3 reset"}},
+		{args: "emulator hold gpu3 --command nvidia-smi " + driver, want: []string{"pid 1004 holds gpu3"}},
+		{args: "drain gpu3", wantErr: "gpu3 held by pid 1004 (nvidia-smi) in pod gpu-operator/nvidia-driver-daemonset-x container nvidia-driver, which shares its container with nvidia-persistenced"},
 	})
 }
 

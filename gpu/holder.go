@@ -37,6 +37,14 @@ type Pod struct {
 	GracePeriod time.Duration
 }
 
+// HolderPolicy is what a vendor's reset requires of the processes holding a GPU.
+type HolderPolicy struct {
+	// StopUnits are stopped by a drain and started again after it.
+	StopUnits []string
+	// KeepCommands may hold the GPU through a reset, wherever they run.
+	KeepCommands []string
+}
+
 type HolderFinder interface {
 	Holders(ctx context.Context, files []DeviceFile) ([]Holder, error)
 }

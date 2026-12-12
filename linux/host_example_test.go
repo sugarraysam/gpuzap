@@ -19,8 +19,8 @@ func (myDevices) Devices(context.Context) ([]gpu.Device, error) {
 // and gets cordon, holders and units from linux.NewHost. Hand the result to
 // drain.Helper.
 func ExampleNewHost() {
-	var host gpu.Host = linux.NewHost(myDevices{}, gpu.UnitPolicy{Evict: []string{"my-monitoring.service"}})
+	var host gpu.Host = linux.NewHost(myDevices{}, gpu.HolderPolicy{StopUnits: []string{"my-monitoring.service"}})
 	_, err := host.Devices(context.Background())
-	fmt.Println(host.UnitPolicy().Evict, err)
+	fmt.Println(host.HolderPolicy().StopUnits, err)
 	// Output: [my-monitoring.service] list your GPUs here
 }

@@ -26,7 +26,7 @@ make generate          # rebuild the eBPF objects after editing a *.bpf.c
   what it is asked and returns an error when it cannot.
 - Public API is deliberate. Every package outside `internal/` is public:
   `gpu` (interfaces and plain types only), `drain`, `linux/...`, and
-  `vendors/<vendor>` (just `New` and `UnitPolicy`). Anything else goes under
+  `vendors/<vendor>` (just `New` and `HolderPolicy`). Anything else goes under
   an `internal/` directory. Don't export a name a library user doesn't need.
 - No `pkg/` directory: public packages sit at the path users import.
 - A vendor is `vendors/<vendor>/host.go` plus one private package per GPU
