@@ -3,16 +3,22 @@
 package drain
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sugarraysam/gpuzap/gpu"
 )
+
+// DefaultLease is how long the cordons a Drain or Reset takes outlive a run
+// that dies before it finishes.
+const DefaultLease = 15 * time.Second
 
 type Helper struct {
 	Host gpu.Host
@@ -20,6 +26,9 @@ type Helper struct {
 	// Timeout bounds how long Drain waits for evicted holders to let go.
 	Timeout      time.Duration
 	PollInterval time.Duration
+	// Lease overrides DefaultLease. A running Drain or Reset renews its
+	// cordons every third of it; when the run ends they become permanent or go.
+	Lease time.Duration
 }
 
 type Action string
@@ -63,27 +72,75 @@ func (h Helper) locked(ctx context.Context, op func() error) error {
 	return errors.Join(op(), unlock())
 }
 
+// Cordon cordons the devices until Uncordon.
 func (h Helper) Cordon(ctx context.Context, devices []gpu.Device) error {
-	return h.locked(ctx, func() error { return h.cordon(ctx, devices) })
+	return h.locked(ctx, func() error {
+		_, err := h.cordon(ctx, devices, 0)
+		return err
+	})
 }
 
-func (h Helper) cordon(ctx context.Context, devices []gpu.Device) error {
+// cordon cordons the devices that are not cordoned yet and returns them.
+func (h Helper) cordon(ctx context.Context, devices []gpu.Device, lease time.Duration) ([]gpu.Device, error) {
+	var ours []gpu.Device
 	for _, d := range devices {
 		info := d.Info()
 		cordoned, err := h.Host.Cordoned(ctx, info.File)
 		if err != nil {
-			return err
+			return ours, err
 		}
 		if cordoned {
 			h.printf("%s already cordoned\n", info.Name)
 			continue
 		}
-		if err := h.Host.Cordon(ctx, info.File); err != nil {
-			return fmt.Errorf("cordon %s: %w", info.Name, err)
+		if err := h.Host.Cordon(ctx, info.File, lease); err != nil {
+			return ours, fmt.Errorf("cordon %s: %w", info.Name, err)
 		}
+		ours = append(ours, d)
 		h.printf("%s cordoned\n", info.Name)
 	}
-	return nil
+	return ours, nil
+}
+
+// leased cordons the devices with a lease it renews until settle, so the
+// cordons lapse if this process dies. settle(true) makes them permanent;
+// settle(false) leaves them for the caller to uncordon.
+func (h Helper) leased(ctx context.Context, devices []gpu.Device) (ours []gpu.Device, settle func(keep bool) error, err error) {
+	lease := cmp.Or(h.Lease, DefaultLease)
+	ours, err = h.cordon(ctx, devices, lease)
+	renewCtx, stop := context.WithCancel(ctx)
+	var (
+		wg       sync.WaitGroup
+		renewErr error
+	)
+	wg.Go(func() {
+		tick := time.NewTicker(lease / 3)
+		defer tick.Stop()
+		for {
+			select {
+			case <-renewCtx.Done():
+				return
+			case <-tick.C:
+			}
+			for _, d := range ours {
+				if err := h.Host.Cordon(renewCtx, d.Info().File, lease); err != nil && renewCtx.Err() == nil {
+					renewErr = fmt.Errorf("renew the cordon on %s: %w", d.Info().Name, err)
+				}
+			}
+		}
+	})
+	settle = func(keep bool) error {
+		stop()
+		wg.Wait()
+		errs := []error{renewErr}
+		for _, d := range ours {
+			if keep {
+				errs = append(errs, h.Host.Cordon(ctx, d.Info().File, 0))
+			}
+		}
+		return errors.Join(errs...)
+	}
+	return ours, settle, err
 }
 
 // Uncordon reopens the devices and starts the evictable units again.
@@ -113,20 +170,23 @@ func (h Helper) startUnits(ctx context.Context) error {
 }
 
 // Drain cordons the devices, stops the evictable units holding them and waits
-// until only kept holders remain. Any other holder refuses the drain.
+// until only kept holders remain. Any other holder refuses the drain. The
+// devices stay cordoned either way.
 func (h Helper) Drain(ctx context.Context, devices []gpu.Device, dryRun bool) error {
 	if dryRun {
-		return h.drain(ctx, devices, true)
+		return h.evict(ctx, devices, true)
 	}
-	return h.locked(ctx, func() error { return h.drain(ctx, devices, false) })
+	return h.locked(ctx, func() error {
+		_, settle, err := h.leased(ctx, devices)
+		if err == nil {
+			err = h.evict(ctx, devices, false)
+		}
+		return errors.Join(err, settle(true))
+	})
 }
 
-func (h Helper) drain(ctx context.Context, devices []gpu.Device, dryRun bool) error {
-	if !dryRun {
-		if err := h.cordon(ctx, devices); err != nil {
-			return err
-		}
-	}
+// evict stops the evictable units holding the devices and waits for them to let go.
+func (h Helper) evict(ctx context.Context, devices []gpu.Device, dryRun bool) error {
 	holders, err := h.Host.Holders(ctx, files(devices))
 	if err != nil {
 		return err
@@ -171,7 +231,8 @@ func (h Helper) drain(ctx context.Context, devices []gpu.Device, dryRun bool) er
 // Reset drains every device in the requested devices' reset groups, resets
 // each group, checks health and uncordons what this reset cordoned. A refusal
 // before the reset undoes the cordons; a failure after it leaves them, so
-// nothing lands on a GPU in an unknown state.
+// nothing lands on a GPU in an unknown state. Only a run that dies midway
+// lets its cordons lapse.
 func (h Helper) Reset(ctx context.Context, devices []gpu.Device, dryRun bool) error {
 	if dryRun {
 		return h.reset(ctx, devices, true)
@@ -189,31 +250,24 @@ func (h Helper) reset(ctx context.Context, devices []gpu.Device, dryRun bool) er
 		h.printf("%s reset together: they share a reset group\n", names(group))
 	}
 	if dryRun {
-		if err := h.drain(ctx, group, true); err != nil {
+		if err := h.evict(ctx, group, true); err != nil {
 			return err
 		}
 		h.printf("%s would be reset (dry run)\n", names(group))
 		return nil
 	}
 
-	var ours []gpu.Device
-	for _, d := range group {
-		cordoned, err := h.Host.Cordoned(ctx, d.Info().File)
-		if err != nil {
-			return err
-		}
-		if !cordoned {
-			ours = append(ours, d)
-		}
+	ours, settle, err := h.leased(ctx, group)
+	if err == nil {
+		err = h.evict(ctx, group, false)
 	}
-	if err := h.drain(ctx, group, false); err != nil {
-		return errors.Join(err, h.uncordon(ctx, ours))
+	if err != nil {
+		return errors.Join(err, settle(false), h.uncordon(ctx, ours))
 	}
-
 	if err := h.resetAndCheck(ctx, group); err != nil {
-		return errors.Join(fmt.Errorf("%w (left cordoned)", err), h.startUnits(ctx))
+		return errors.Join(fmt.Errorf("%w (left cordoned)", err), settle(true), h.startUnits(ctx))
 	}
-	if err := h.uncordon(ctx, ours); err != nil {
+	if err := errors.Join(settle(false), h.uncordon(ctx, ours)); err != nil {
 		return err
 	}
 	h.printf("%s reset\n", names(group))

@@ -10,6 +10,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/stretchr/testify/require"
@@ -116,8 +117,8 @@ func TestCordonDeniesOpen(t *testing.T) {
 	require.ErrorIs(t, open(f.Path), unix.ENXIO)
 	require.False(t, cordoned())
 
-	require.NoError(t, c.Cordon(ctx, f))
-	require.NoError(t, c.Cordon(ctx, f))
+	require.NoError(t, c.Cordon(ctx, f, 0))
+	require.NoError(t, c.Cordon(ctx, f, 0))
 	require.ErrorIs(t, open(f.Path), unix.EBUSY)
 	require.True(t, cordoned())
 
@@ -143,7 +144,7 @@ func TestCordonCoversOnlyItsCgroup(t *testing.T) {
 	t.Cleanup(func() { _ = unix.Rmdir(child) })
 	c := cordon.Cordoner{PinDir: mount(t, "bpf"), Cgroup: child}
 	t.Cleanup(func() { _ = c.Uncordon(ctx, f) })
-	require.NoError(t, c.Cordon(ctx, f))
+	require.NoError(t, c.Cordon(ctx, f, 0))
 
 	require.ErrorIs(t, open(f.Path), unix.ENXIO, "this process is outside the cgroup")
 
@@ -173,7 +174,7 @@ func TestExemptLetsThisProcessAndItsChildrenThrough(t *testing.T) {
 	ctx := t.Context()
 	c := cordon.Cordoner{PinDir: mount(t, "bpf"), Cgroup: cgroupRoot(t)}
 	t.Cleanup(func() { _ = c.Uncordon(ctx, f) })
-	require.NoError(t, c.Cordon(ctx, f))
+	require.NoError(t, c.Cordon(ctx, f, 0))
 	require.ErrorIs(t, open(f.Path), unix.EBUSY)
 
 	release, err := c.Exempt(ctx)
@@ -185,7 +186,7 @@ func TestExemptLetsThisProcessAndItsChildrenThrough(t *testing.T) {
 
 	require.NoError(t, c.Uncordon(ctx, f))
 	require.FileExists(t, filepath.Join(c.PinDir, "link"), "the program stays while an exemption is held")
-	require.NoError(t, c.Cordon(ctx, f))
+	require.NoError(t, c.Cordon(ctx, f, 0))
 
 	require.NoError(t, release())
 	require.NoDirExists(t, exempt)
@@ -209,8 +210,8 @@ func TestConcurrentRunsKeepEachOthersCordons(t *testing.T) {
 
 	for range 100 {
 		errs := make(chan error, 2)
-		go func() { errs <- errors.Join(a.Cordon(ctx, x), a.Uncordon(ctx, x)) }()
-		go func() { errs <- b.Cordon(ctx, y) }()
+		go func() { errs <- errors.Join(a.Cordon(ctx, x, 0), a.Uncordon(ctx, x)) }()
+		go func() { errs <- b.Cordon(ctx, y, 0) }()
 		require.NoError(t, <-errs)
 		require.NoError(t, <-errs)
 
@@ -266,7 +267,7 @@ func TestUncordonPrunesExemptionsOfCrashedRuns(t *testing.T) {
 			ctx := t.Context()
 			c := cordon.Cordoner{PinDir: mount(t, "bpf"), Cgroup: cgroupRoot(t)}
 			t.Cleanup(func() { _ = c.Uncordon(ctx, f) })
-			require.NoError(t, c.Cordon(ctx, f))
+			require.NoError(t, c.Cordon(ctx, f, 0))
 			dir, kill := crashedRun(t, c, 4_000_000+i, tt.keepAlive)
 			if tt.noCgroup {
 				require.NoError(t, unix.Rmdir(dir))
@@ -287,4 +288,53 @@ func TestUncordonPrunesExemptionsOfCrashedRuns(t *testing.T) {
 			require.NoFileExists(t, filepath.Join(c.PinDir, "link"))
 		})
 	}
+}
+
+func TestLeaseLapsesUnlessRenewed(t *testing.T) {
+	const lease = 400 * time.Millisecond
+	tests := []struct {
+		name     string
+		renew    bool
+		newLease time.Duration
+		want     error
+	}{
+		{name: "lapsed: the device reopens", want: unix.ENXIO},
+		{name: "made permanent before it lapses", renew: true, newLease: 0, want: unix.EBUSY},
+		{name: "renewed before it lapses", renew: true, newLease: lease, want: unix.EBUSY},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := fakeDevice(t, uint32(30+i))
+			ctx := t.Context()
+			c := cordon.Cordoner{PinDir: mount(t, "bpf"), Cgroup: cgroupRoot(t)}
+			t.Cleanup(func() { _ = c.Uncordon(ctx, f) })
+
+			require.NoError(t, c.Cordon(ctx, f, lease))
+			require.ErrorIs(t, open(f.Path), unix.EBUSY)
+			time.Sleep(lease / 2)
+			if tt.renew {
+				require.NoError(t, c.Cordon(ctx, f, tt.newLease))
+			}
+			time.Sleep(lease * 3 / 4)
+
+			require.ErrorIs(t, open(f.Path), tt.want)
+			cordoned, err := c.Cordoned(ctx, f)
+			require.NoError(t, err)
+			require.Equal(t, errors.Is(tt.want, unix.EBUSY), cordoned)
+		})
+	}
+}
+
+func TestUnloadDropsLapsedCordons(t *testing.T) {
+	x, y := fakeDevice(t, 40), fakeDevice(t, 41)
+	ctx := t.Context()
+	c := cordon.Cordoner{PinDir: mount(t, "bpf"), Cgroup: cgroupRoot(t)}
+	t.Cleanup(func() { _ = c.Uncordon(ctx, x); _ = c.Uncordon(ctx, y) })
+
+	require.NoError(t, c.Cordon(ctx, x, 50*time.Millisecond))
+	require.NoError(t, c.Cordon(ctx, y, 0))
+	time.Sleep(100 * time.Millisecond)
+
+	require.NoError(t, c.Uncordon(ctx, y))
+	require.NoFileExists(t, filepath.Join(c.PinDir, "link"), "a lapsed cordon does not keep the program")
 }

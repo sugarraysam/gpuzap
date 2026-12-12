@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"syscall"
+	"time"
 
 	"github.com/gofrs/flock"
 	"github.com/google/renameio/v2"
@@ -33,8 +34,14 @@ type State struct {
 	GPUs      []GPU
 	Processes []Process
 	Units     []Unit
-	Cordoned  []string
+	Cordons   []Cordon
 	NextPID   int
+}
+
+// Cordon is a cordoned device file. A zero Lapses never lapses.
+type Cordon struct {
+	Path   string
+	Lapses time.Time `json:",omitzero"`
 }
 
 type GPU struct {
@@ -99,7 +106,26 @@ func (s *State) GPU(index int) (*GPU, error) {
 	return &s.GPUs[index], nil
 }
 
-func (s *State) IsCordoned(path string) bool { return slices.Contains(s.Cordoned, path) }
+func (s *State) IsCordoned(path string) bool {
+	return slices.ContainsFunc(s.Cordons, func(c Cordon) bool {
+		return c.Path == path && (c.Lapses.IsZero() || time.Now().Before(c.Lapses))
+	})
+}
+
+// Cordon cordons path, or renews its cordon, until lease from now; a zero
+// lease never lapses.
+func (s *State) Cordon(path string, lease time.Duration) {
+	s.Uncordon(path)
+	c := Cordon{Path: path}
+	if lease > 0 {
+		c.Lapses = time.Now().Add(lease)
+	}
+	s.Cordons = append(s.Cordons, c)
+}
+
+func (s *State) Uncordon(path string) {
+	s.Cordons = slices.DeleteFunc(s.Cordons, func(c Cordon) bool { return c.Path == path })
+}
 
 // Open starts a process holding paths, refusing cordoned ones as the kernel would.
 func (s *State) Open(p Process) (int, error) {

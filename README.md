@@ -7,7 +7,7 @@ drains nodes.
 |---|---|
 | Node | GPU (`gpu.Device`) |
 | Pod on a node | process holding `/dev/nvidiaN` (`gpu.Holder`) |
-| `cordon` | new opens of the GPU fail with `EBUSY` (an eBPF cgroup device program); gpuzap's own reset is exempt |
+| `cordon` | new opens of the GPU fail with `EBUSY` (an eBPF cgroup device program); gpuzap's own reset is exempt. The cordons a drain or reset takes are leased while it runs, so a gpuzap that dies fails open |
 | `drain` | cordon, stop the systemd units holding the GPU, refuse if a workload holds it |
 | `uncordon` | reopen the GPU and restart the stopped units |
 | — | `reset`: drain the GPU and every GPU that resets with it, reset, check health, uncordon |
