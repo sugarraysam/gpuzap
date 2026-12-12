@@ -1,0 +1,239 @@
+package cordon
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+
+	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/link"
+	"golang.org/x/sys/unix"
+
+	"github.com/sugarraysam/gpuzap/gpu"
+)
+
+func keyOf(f gpu.DeviceFile) cordonDevice { return cordonDevice{Major: f.Major, Minor: f.Minor} }
+
+// maps are the program's two pinned maps. A pinned cordoned map means the
+// program is attached: it is pinned last and unpinned first.
+type maps struct {
+	cordoned, exempt *ebpf.Map
+}
+
+func (m maps) Close() error { return errors.Join(m.cordoned.Close(), m.exempt.Close()) }
+
+func (c Cordoner) Cordon(_ context.Context, f gpu.DeviceFile) error {
+	m, err := c.load()
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	return m.cordoned.Update(keyOf(f), uint8(1), ebpf.UpdateAny)
+}
+
+func (c Cordoner) Uncordon(_ context.Context, f gpu.DeviceFile) error {
+	m, err := c.pinned()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	if err := m.cordoned.Delete(keyOf(f)); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
+		return err
+	}
+	return c.unloadIfUnused(m)
+}
+
+func (c Cordoner) Cordoned(_ context.Context, f gpu.DeviceFile) (bool, error) {
+	m, err := ebpf.LoadPinnedMap(c.pinPath("cordoned"), nil)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer m.Close()
+	var v uint8
+	err = m.Lookup(keyOf(f), &v)
+	if errors.Is(err, ebpf.ErrKeyNotExist) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
+// Exempt moves the calling process into a new cgroup under Cgroup whose id the
+// program lets through. Its children inherit the cgroup. Release moves the
+// process back and removes the cgroup. It needs cgroup v2 at DefaultCgroup.
+func (c Cordoner) Exempt(_ context.Context) (func() error, error) {
+	home, err := ownCgroup()
+	if err != nil {
+		return nil, err
+	}
+	dir := filepath.Join(c.cgroup(), "gpuzap-exempt-"+strconv.Itoa(os.Getpid()))
+	if err := os.Mkdir(dir, 0o750); err != nil && !errors.Is(err, os.ErrExist) {
+		return nil, err
+	}
+	var st unix.Stat_t
+	if err := unix.Stat(dir, &st); err != nil {
+		return nil, errors.Join(err, os.Remove(dir))
+	}
+	release := func() error { return c.unexempt(home, dir, st.Ino) }
+
+	m, err := c.load()
+	if err != nil {
+		return nil, errors.Join(err, os.Remove(dir))
+	}
+	defer m.Close()
+	if err := m.exempt.Update(st.Ino, uint8(1), ebpf.UpdateAny); err != nil {
+		return nil, errors.Join(fmt.Errorf("exempt cgroup %s: %w", dir, err), release())
+	}
+	if err := moveTo(dir); err != nil {
+		return nil, errors.Join(err, release())
+	}
+	return release, nil
+}
+
+func (c Cordoner) unexempt(home, dir string, id uint64) error {
+	err := errors.Join(moveTo(home), os.Remove(dir))
+	m, perr := c.pinned()
+	if errors.Is(perr, os.ErrNotExist) {
+		return err
+	}
+	if perr != nil {
+		return errors.Join(err, perr)
+	}
+	defer m.Close()
+	if derr := m.exempt.Delete(id); derr != nil && !errors.Is(derr, ebpf.ErrKeyNotExist) {
+		err = errors.Join(err, derr)
+	}
+	return errors.Join(err, c.unloadIfUnused(m))
+}
+
+// ownCgroup is the cgroup v2 directory of the calling process.
+func ownCgroup() (string, error) {
+	f, err := os.Open("/proc/self/cgroup")
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	scan := bufio.NewScanner(f)
+	for scan.Scan() {
+		if path, ok := strings.CutPrefix(scan.Text(), "0::"); ok {
+			return filepath.Join(DefaultCgroup, path), nil
+		}
+	}
+	return "", errors.Join(scan.Err(), errors.New("no cgroup v2 entry in /proc/self/cgroup"))
+}
+
+// moveTo moves every thread of the calling process into the cgroup at dir.
+func moveTo(dir string) error {
+	return os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(os.Getpid())), 0o600)
+}
+
+func (c Cordoner) pinDir() string {
+	if c.PinDir == "" {
+		return DefaultPinDir
+	}
+	return c.PinDir
+}
+
+func (c Cordoner) cgroup() string {
+	if c.Cgroup == "" {
+		return DefaultCgroup
+	}
+	return c.Cgroup
+}
+
+func (c Cordoner) pinPath(name string) string { return filepath.Join(c.pinDir(), name) }
+
+func (c Cordoner) pinned() (maps, error) {
+	cordoned, err := ebpf.LoadPinnedMap(c.pinPath("cordoned"), nil)
+	if err != nil {
+		return maps{}, err
+	}
+	exempt, err := ebpf.LoadPinnedMap(c.pinPath("exempt"), nil)
+	if err != nil {
+		return maps{}, errors.Join(err, cordoned.Close())
+	}
+	return maps{cordoned: cordoned, exempt: exempt}, nil
+}
+
+func (c Cordoner) load() (maps, error) {
+	m, err := c.pinned()
+	if err == nil || !errors.Is(err, os.ErrNotExist) {
+		return m, err
+	}
+	if err := os.MkdirAll(c.pinDir(), 0o700); err != nil {
+		return maps{}, err
+	}
+	var objs cordonObjects
+	if err := loadCordonObjects(&objs, nil); err != nil {
+		return maps{}, fmt.Errorf("load cordon program (needs Linux 6.6 or later): %w", err)
+	}
+	defer objs.Cordon.Close()
+	m = maps{cordoned: objs.Cordoned, exempt: objs.Exempt}
+	if err := c.attach(objs.Cordon, m); err != nil {
+		return maps{}, errors.Join(err, m.Close())
+	}
+	return m, nil
+}
+
+func (c Cordoner) attach(prog *ebpf.Program, m maps) error {
+	// A link left by a run that died while unloading would keep stale maps live.
+	if err := c.unpin("link", "exempt"); err != nil {
+		return err
+	}
+	l, err := link.AttachCgroup(link.CgroupOptions{
+		Path:    c.cgroup(),
+		Attach:  ebpf.AttachCGroupDevice,
+		Program: prog,
+	})
+	if err != nil {
+		return fmt.Errorf("attach cordon program to %s: %w", c.cgroup(), err)
+	}
+	defer l.Close()
+	if err := l.Pin(c.pinPath("link")); err != nil {
+		return fmt.Errorf("pin cordon link: %w", err)
+	}
+	if err := m.exempt.Pin(c.pinPath("exempt")); err != nil {
+		return errors.Join(fmt.Errorf("pin exempt map: %w", err), l.Unpin())
+	}
+	if err := m.cordoned.Pin(c.pinPath("cordoned")); err != nil {
+		return errors.Join(fmt.Errorf("pin cordon map: %w", err), m.exempt.Unpin(), l.Unpin())
+	}
+	return nil
+}
+
+// unloadIfUnused detaches the program once nothing is cordoned or exempt.
+func (c Cordoner) unloadIfUnused(m maps) error {
+	if !empty[cordonDevice](m.cordoned) || !empty[uint64](m.exempt) {
+		return nil
+	}
+	return c.unpin("cordoned", "exempt", "link")
+}
+
+// unpin removes pins in order; the program goes when its link pin does.
+func (c Cordoner) unpin(names ...string) error {
+	var err error
+	for _, name := range names {
+		if rerr := os.Remove(c.pinPath(name)); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			err = errors.Join(err, rerr)
+		}
+	}
+	return err
+}
+
+func empty[K any](m *ebpf.Map) bool {
+	var (
+		k K
+		v uint8
+	)
+	return !m.Iterate().Next(&k, &v)
+}
