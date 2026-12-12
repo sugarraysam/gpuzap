@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/cilium/ebpf"
+	"github.com/cilium/ebpf/asm"
+	"github.com/cilium/ebpf/link"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
 
@@ -147,16 +149,88 @@ func TestCordonCoversOnlyItsCgroup(t *testing.T) {
 	require.NoError(t, c.Cordon(ctx, f, 0))
 
 	require.ErrorIs(t, open(f.Path), unix.ENXIO, "this process is outside the cgroup")
+	require.Equal(t, unix.EBUSY.Error(), openInCgroup(t, child, f.Path), "the child runs inside the cgroup")
+}
 
-	dir, err := os.Open(child)
+// runc gives each container cgroup its own device program (BPF_F_ALLOW_MULTI);
+// the kernel denies when any program from the cgroup up to the root denies.
+func TestCordonHoldsInsideAContainerCgroup(t *testing.T) {
+	tests := []struct {
+		name     string
+		cordon   bool
+		hasOwn   bool
+		allowOwn bool
+		want     unix.Errno
+	}{
+		{name: "the container's own program allows the device", cordon: true, hasOwn: true, allowOwn: true, want: unix.EBUSY},
+		{name: "the container has no program of its own", cordon: true, want: unix.EBUSY},
+		{name: "uncordoned: the container's program lets the open through", hasOwn: true, allowOwn: true, want: unix.ENXIO},
+		{name: "uncordoned: the container's program denies the device", hasOwn: true, want: unix.EPERM},
+	}
+	for i, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			f := fakeDevice(t, 20+uint32(i))
+			ctx := t.Context()
+			root := cgroupRoot(t)
+			container := filepath.Join(root, "gpuzap-test-container-"+strconv.Itoa(os.Getpid()))
+			require.NoError(t, os.Mkdir(container, 0o755))
+			t.Cleanup(func() { _ = unix.Rmdir(container) })
+			if tt.hasOwn {
+				runtimeProgram(t, container, tt.allowOwn)
+			}
+			c := cordon.Cordoner{PinDir: mount(t, "bpf"), Cgroup: root}
+			t.Cleanup(func() { _ = c.Uncordon(ctx, f) })
+			if tt.cordon {
+				require.NoError(t, c.Cordon(ctx, f, 0))
+			}
+
+			require.Equal(t, tt.want.Error(), openInCgroup(t, container, f.Path))
+		})
+	}
+}
+
+// runtimeProgram attaches a device program to cgroup the way runc does, one
+// that allows every device or none.
+func runtimeProgram(t *testing.T, cgroup string, allow bool) {
+	t.Helper()
+	verdict := int32(0)
+	if allow {
+		verdict = 1
+	}
+	prog, err := ebpf.NewProgram(&ebpf.ProgramSpec{
+		Type:         ebpf.CGroupDevice,
+		License:      "Apache-2.0",
+		Instructions: asm.Instructions{asm.Mov.Imm(asm.R0, verdict), asm.Return()},
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = prog.Close() })
+	dir, err := os.Open(cgroup)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = dir.Close() })
+	opts := link.RawAttachProgramOptions{
+		Target:  int(dir.Fd()),
+		Program: prog,
+		Attach:  ebpf.AttachCGroupDevice,
+		Flags:   unix.BPF_F_ALLOW_MULTI,
+	}
+	require.NoError(t, link.RawAttachProgram(opts))
+	t.Cleanup(func() {
+		_ = link.RawDetachProgram(link.RawDetachProgramOptions{Target: opts.Target, Program: prog, Attach: opts.Attach})
+	})
+}
+
+// openInCgroup opens path from a new process started inside cgroup.
+func openInCgroup(t *testing.T, cgroup, path string) string {
+	t.Helper()
+	dir, err := os.Open(cgroup)
 	require.NoError(t, err)
 	defer dir.Close()
-	cmd := exec.CommandContext(ctx, os.Args[0])
-	cmd.Env = append(os.Environ(), openEnv+"="+f.Path)
+	cmd := exec.CommandContext(t.Context(), os.Args[0])
+	cmd.Env = append(os.Environ(), openEnv+"="+path)
 	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(dir.Fd())}
 	out, err := cmd.CombinedOutput()
 	require.NoError(t, err)
-	require.Equal(t, unix.EBUSY.Error(), strings.TrimSpace(string(out)), "the child runs inside the cgroup")
+	return strings.TrimSpace(string(out))
 }
 
 // openInChild opens path from a new process started by this one.
