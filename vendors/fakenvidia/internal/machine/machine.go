@@ -1,0 +1,271 @@
+// Package machine is the emulated host behind fakenvidia: its GPUs, the
+// processes holding them, its systemd units and its cordons. State lives in one
+// JSON file so that separate gpuzap commands see the same machine.
+package machine
+
+import (
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"syscall"
+
+	"github.com/gofrs/flock"
+	"github.com/google/renameio/v2"
+
+	"github.com/sugarraysam/gpuzap/gpu"
+)
+
+const (
+	Major = 195
+
+	Persistenced  = "nvidia-persistenced.service"
+	FabricManager = "nvidia-fabricmanager.service"
+	DCGM          = "nvidia-dcgm.service"
+)
+
+type State struct {
+	Model     string
+	GPUs      []GPU
+	Processes []Process
+	Units     []Unit
+	Cordoned  []string
+	NextPID   int
+}
+
+type GPU struct {
+	Index         int
+	UUID          string
+	PCIAddress    string
+	Unhealthy     bool `json:",omitempty"`
+	Broken        bool `json:",omitempty"`
+	FailNextReset bool `json:",omitempty"`
+	Resets        int
+}
+
+func (g GPU) Name() string { return "gpu" + strconv.Itoa(g.Index) }
+
+func (g GPU) File() gpu.DeviceFile {
+	return gpu.DeviceFile{Path: "/dev/nvidia" + strconv.Itoa(g.Index), Major: Major, Minor: uint32(g.Index)} //nolint:gosec // index < 248
+}
+
+type Process struct {
+	PID       int
+	Command   string
+	Unit      string `json:",omitempty"`
+	Container string `json:",omitempty"`
+	Paths     []string
+}
+
+type Unit struct {
+	Name    string
+	Command string
+	Enabled bool
+	Active  bool
+	// OpensGPUs is true for daemons that open every GPU they are allowed to.
+	OpensGPUs bool
+}
+
+// New builds a machine with count GPUs of model and the NVIDIA daemons running.
+func New(model string, count int) *State {
+	s := &State{Model: model, NextPID: 1000}
+	for i := range count {
+		sum := sha256.Sum256([]byte(model + strconv.Itoa(i)))
+		s.GPUs = append(s.GPUs, GPU{
+			Index:      i,
+			UUID:       fmt.Sprintf("GPU-%x-%x-%x-%x-%x", sum[0:4], sum[4:6], sum[6:8], sum[8:10], sum[10:16]),
+			PCIAddress: fmt.Sprintf("0000:%02x:00.0", i+1),
+		})
+	}
+	s.Units = []Unit{
+		{Name: Persistenced, Command: "nvidia-persistenced", Enabled: true, OpensGPUs: true},
+		{Name: FabricManager, Command: "nv-fabricmanager", Enabled: true},
+		{Name: DCGM, Command: "nv-hostengine", Enabled: true, OpensGPUs: true},
+	}
+	for _, u := range s.Units {
+		_ = s.StartUnit(u.Name)
+	}
+	return s
+}
+
+func (s *State) GPU(index int) (*GPU, error) {
+	if index < 0 || index >= len(s.GPUs) {
+		return nil, fmt.Errorf("no gpu%d", index)
+	}
+	return &s.GPUs[index], nil
+}
+
+func (s *State) IsCordoned(path string) bool { return slices.Contains(s.Cordoned, path) }
+
+// Open starts a process holding paths, refusing cordoned ones as the kernel would.
+func (s *State) Open(p Process) (int, error) {
+	for _, path := range p.Paths {
+		if s.IsCordoned(path) {
+			return 0, fmt.Errorf("open %s: %w", path, syscall.EBUSY)
+		}
+	}
+	p.PID = s.NextPID
+	s.NextPID++
+	s.Processes = append(s.Processes, p)
+	return p.PID, nil
+}
+
+func (s *State) Kill(pid int) error {
+	n := len(s.Processes)
+	s.Processes = slices.DeleteFunc(s.Processes, func(p Process) bool { return p.PID == pid })
+	if len(s.Processes) == n {
+		return fmt.Errorf("no process %d", pid)
+	}
+	return nil
+}
+
+func (s *State) unit(name string) *Unit {
+	for i := range s.Units {
+		if s.Units[i].Name == name {
+			return &s.Units[i]
+		}
+	}
+	return nil
+}
+
+func (s *State) UnitActive(name string) bool {
+	u := s.unit(name)
+	return u != nil && u.Active
+}
+
+func (s *State) StopUnit(name string) error {
+	u := s.unit(name)
+	if u == nil {
+		return fmt.Errorf("unit %s not found", name)
+	}
+	u.Active = false
+	s.Processes = slices.DeleteFunc(s.Processes, func(p Process) bool { return p.Unit == name })
+	return nil
+}
+
+// StartUnit starts an enabled unit. A daemon that opens GPUs skips the
+// cordoned ones instead of failing.
+func (s *State) StartUnit(name string) error {
+	u := s.unit(name)
+	if u == nil || !u.Enabled || u.Active {
+		return nil
+	}
+	u.Active = true
+	if !u.OpensGPUs {
+		return nil
+	}
+	p := Process{Command: u.Command, Unit: u.Name}
+	for _, g := range s.GPUs {
+		if path := g.File().Path; !s.IsCordoned(path) {
+			p.Paths = append(p.Paths, path)
+		}
+	}
+	_, err := s.Open(p)
+	return err
+}
+
+// Reset resets the GPUs at indices together, the way nvidia-smi -r does.
+func (s *State) Reset(indices ...int) error {
+	for _, i := range indices {
+		g, err := s.GPU(i)
+		if err != nil {
+			return err
+		}
+		for _, p := range s.Processes {
+			if p.Unit != Persistenced && slices.Contains(p.Paths, g.File().Path) {
+				return fmt.Errorf("%s is currently being used by pid %d (%s)", g.Name(), p.PID, p.Command)
+			}
+		}
+	}
+	for _, i := range indices {
+		if g := &s.GPUs[i]; g.FailNextReset {
+			g.FailNextReset = false
+			return fmt.Errorf("%s: GPU reset failed", g.Name())
+		}
+	}
+	for _, i := range indices {
+		g := &s.GPUs[i]
+		g.Resets++
+		g.Unhealthy = false
+	}
+	return nil
+}
+
+func (s *State) Health(index int) error {
+	g, err := s.GPU(index)
+	if err != nil {
+		return err
+	}
+	if g.Unhealthy || g.Broken {
+		return errors.New("emulated fault")
+	}
+	return nil
+}
+
+// Store loads and saves State under a file lock.
+type Store struct {
+	Path string
+}
+
+var ErrNotInitialized = errors.New("emulator not initialized: run gpuzap emulator init")
+
+func (s Store) View(fn func(*State) error) error {
+	return s.locked(false, false, fn)
+}
+
+func (s Store) Update(fn func(*State) error) error {
+	return s.locked(true, false, fn)
+}
+
+// Save replaces the whole machine, creating the file if needed.
+func (s Store) Save(st *State) error {
+	return s.locked(true, true, func(cur *State) error {
+		*cur = *st
+		return nil
+	})
+}
+
+func (s Store) locked(write, create bool, fn func(*State) error) error {
+	if err := os.MkdirAll(filepath.Dir(s.Path), 0o750); err != nil {
+		return err
+	}
+	lock := flock.New(s.Path + ".lock")
+	if err := lock.Lock(); err != nil {
+		return err
+	}
+	defer lock.Unlock() //nolint:errcheck // released on close anyway
+
+	st := &State{}
+	data, err := os.ReadFile(s.Path)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(data, st); err != nil {
+			return fmt.Errorf("read %s: %w", s.Path, err)
+		}
+	case errors.Is(err, os.ErrNotExist):
+		st = nil
+	default:
+		return err
+	}
+	if st == nil {
+		if !create {
+			return ErrNotInitialized
+		}
+		st = &State{}
+	}
+	if err := fn(st); err != nil {
+		return err
+	}
+	if !write {
+		return nil
+	}
+	data, err = json.MarshalIndent(st, "", "  ")
+	if err != nil {
+		return err
+	}
+	return renameio.WriteFile(s.Path, append(data, '\n'), 0o644)
+}
