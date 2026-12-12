@@ -37,7 +37,7 @@ func TestScenario(t *testing.T) {
 		{args: "reset gpu0", wantErr: "gpu0 unhealthy after reset: emulated fault (left cordoned)"},
 		{args: "get gpus", want: []string{"gpu0   NotReady(emulated fault),Cordoned"}},
 		{args: "reset gpu9", wantErr: `no GPU "gpu9"`},
-		{args: "--vendor nvidia get gpus", wantErr: "nvidia: not implemented yet; use --vendor=fakenvidia"},
+		{args: "--vendor nvidia get gpus", wantErr: "no NVIDIA driver loaded"},
 	}
 	for _, step := range steps {
 		var out bytes.Buffer

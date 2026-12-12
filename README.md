@@ -14,7 +14,8 @@ drains nodes.
 
 ## Try it
 
-There is no real vendor backend yet. The `fakenvidia` emulator stands in for an
+The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100, H200);
+it is not yet proven on hardware. The `fakenvidia` emulator stands in for an
 NVIDIA HGX machine; [its assumptions](vendors/fakenvidia/ASSUMPTIONS.md) each
 link to a source.
 
@@ -47,7 +48,8 @@ Every package outside `internal/` is public API and follows semver once tagged
 | [`linux/holders`](linux/holders) | `gpu.HolderFinder`: BPF task iterators find every open file and mapping of the device number. |
 | [`linux/units`](linux/units) | `gpu.UnitManager`: systemd over D-Bus. |
 | [`linux/lock`](linux/lock) | `gpu.Locker`: an flock on `/run/gpuzap/lock`, so two runs never overlap. |
-| [`vendors/nvidia`](vendors/nvidia), [`vendors/amd`](vendors/amd) | `New()` returns that vendor's `gpu.Host`; device discovery is not written yet. |
+| [`vendors/nvidia`](vendors/nvidia) | `New()` returns a `gpu.Host` that lists GPUs from the driver's procfs files and resets HGX Hopper with `nvidia-smi` ([assumptions](vendors/nvidia/ASSUMPTIONS.md)). |
+| [`vendors/amd`](vendors/amd) | `New()` returns that vendor's `gpu.Host`; device discovery is not written yet. |
 | [`vendors/fakenvidia`](vendors/fakenvidia) | An emulated NVIDIA host for your own tests. |
 
 A new vendor, in tree or out, is a `gpu.DeviceLister` plus a `gpu.UnitPolicy`
