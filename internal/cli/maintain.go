@@ -1,0 +1,86 @@
+package cli
+
+import (
+	"time"
+
+	"github.com/spf13/cobra"
+
+	"github.com/sugarraysam/gpuzap/drain"
+	"github.com/sugarraysam/gpuzap/gpu"
+)
+
+type operation func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error
+
+func maintain(o *options, cmd *cobra.Command, args []string, timeout time.Duration, op operation) error {
+	h, err := o.helper(cmd, timeout)
+	if err != nil {
+		return err
+	}
+	gpus, err := o.selectGPUs(cmd.Context(), h.Host, args)
+	if err != nil {
+		return err
+	}
+	return op(cmd, h, gpus)
+}
+
+func newCordon(o *options) *cobra.Command {
+	return &cobra.Command{
+		Use:   "cordon GPU... | all",
+		Short: "Stop new processes from opening the GPUs; running ones keep them",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return maintain(o, cmd, args, 0, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+				return h.Cordon(cmd.Context(), gpus)
+			})
+		},
+	}
+}
+
+func newUncordon(o *options) *cobra.Command {
+	return &cobra.Command{
+		Use:   "uncordon GPU... | all",
+		Short: "Reopen the GPUs and restart the units drain stopped",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return maintain(o, cmd, args, 0, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+				return h.Uncordon(cmd.Context(), gpus)
+			})
+		},
+	}
+}
+
+func newDrain(o *options) *cobra.Command {
+	var (
+		dryRun  bool
+		timeout time.Duration
+	)
+	cmd := &cobra.Command{
+		Use:   "drain GPU... | all",
+		Short: "Cordon the GPUs and stop the units holding them; refuse if a workload holds them",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return maintain(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+				return h.Drain(cmd.Context(), gpus, dryRun)
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen and change nothing")
+	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "how long to wait for holders to let go")
+	return cmd
+}
+
+func newReset(o *options) *cobra.Command {
+	var (
+		dryRun  bool
+		timeout time.Duration
+	)
+	cmd := &cobra.Command{
+		Use:   "reset GPU... | all",
+		Short: "Drain the GPUs and everything in their reset group, reset, check health, uncordon",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return maintain(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+				return h.Reset(cmd.Context(), gpus, dryRun)
+			})
+		},
+	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen and change nothing")
+	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "how long to wait for holders to let go")
+	return cmd
+}
