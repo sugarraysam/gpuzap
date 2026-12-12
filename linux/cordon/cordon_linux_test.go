@@ -1,6 +1,7 @@
 package cordon_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -186,4 +187,27 @@ func TestExemptLetsThisProcessAndItsChildrenThrough(t *testing.T) {
 	require.NoError(t, c.Uncordon(ctx, f))
 	require.NoFileExists(t, filepath.Join(c.PinDir, "link"))
 	require.NoFileExists(t, filepath.Join(c.PinDir, "exempt"))
+}
+
+// Two runs share the pinned program: one unloading it after its last uncordon
+// must not drop a cordon the other is adding.
+func TestConcurrentRunsKeepEachOthersCordons(t *testing.T) {
+	x, y := fakeDevice(t, 10), fakeDevice(t, 11)
+	ctx := t.Context()
+	pins, cgroup := mount(t, "bpf"), cgroupRoot(t)
+	a := cordon.Cordoner{PinDir: pins, Cgroup: cgroup}
+	b := cordon.Cordoner{PinDir: pins, Cgroup: cgroup}
+	t.Cleanup(func() { _ = a.Uncordon(ctx, x); _ = b.Uncordon(ctx, y) })
+
+	for range 100 {
+		errs := make(chan error, 2)
+		go func() { errs <- errors.Join(a.Cordon(ctx, x), a.Uncordon(ctx, x)) }()
+		go func() { errs <- b.Cordon(ctx, y) }()
+		require.NoError(t, <-errs)
+		require.NoError(t, <-errs)
+
+		require.ErrorIs(t, open(y.Path), unix.EBUSY)
+		require.NoError(t, b.Uncordon(ctx, y))
+		require.NoFileExists(t, filepath.Join(pins, "link"))
+	}
 }

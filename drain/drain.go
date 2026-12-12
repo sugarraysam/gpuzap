@@ -53,7 +53,21 @@ func (e *BlockedError) Error() string {
 	return "cannot drain: " + strings.Join(e.Holders, "; ")
 }
 
+// Cordon, Uncordon, Drain and Reset each hold the host lock while they run,
+// so a second run waits for the first.
+func (h Helper) locked(ctx context.Context, op func() error) error {
+	unlock, err := h.Host.Lock(ctx)
+	if err != nil {
+		return err
+	}
+	return errors.Join(op(), unlock())
+}
+
 func (h Helper) Cordon(ctx context.Context, devices []gpu.Device) error {
+	return h.locked(ctx, func() error { return h.cordon(ctx, devices) })
+}
+
+func (h Helper) cordon(ctx context.Context, devices []gpu.Device) error {
 	for _, d := range devices {
 		info := d.Info()
 		cordoned, err := h.Host.Cordoned(ctx, info.File)
@@ -74,6 +88,10 @@ func (h Helper) Cordon(ctx context.Context, devices []gpu.Device) error {
 
 // Uncordon reopens the devices and starts the evictable units again.
 func (h Helper) Uncordon(ctx context.Context, devices []gpu.Device) error {
+	return h.locked(ctx, func() error { return h.uncordon(ctx, devices) })
+}
+
+func (h Helper) uncordon(ctx context.Context, devices []gpu.Device) error {
 	for _, d := range devices {
 		info := d.Info()
 		if err := h.Host.Uncordon(ctx, info.File); err != nil {
@@ -97,8 +115,15 @@ func (h Helper) startUnits(ctx context.Context) error {
 // Drain cordons the devices, stops the evictable units holding them and waits
 // until only kept holders remain. Any other holder refuses the drain.
 func (h Helper) Drain(ctx context.Context, devices []gpu.Device, dryRun bool) error {
+	if dryRun {
+		return h.drain(ctx, devices, true)
+	}
+	return h.locked(ctx, func() error { return h.drain(ctx, devices, false) })
+}
+
+func (h Helper) drain(ctx context.Context, devices []gpu.Device, dryRun bool) error {
 	if !dryRun {
-		if err := h.Cordon(ctx, devices); err != nil {
+		if err := h.cordon(ctx, devices); err != nil {
 			return err
 		}
 	}
@@ -148,6 +173,13 @@ func (h Helper) Drain(ctx context.Context, devices []gpu.Device, dryRun bool) er
 // before the reset undoes the cordons; a failure after it leaves them, so
 // nothing lands on a GPU in an unknown state.
 func (h Helper) Reset(ctx context.Context, devices []gpu.Device, dryRun bool) error {
+	if dryRun {
+		return h.reset(ctx, devices, true)
+	}
+	return h.locked(ctx, func() error { return h.reset(ctx, devices, false) })
+}
+
+func (h Helper) reset(ctx context.Context, devices []gpu.Device, dryRun bool) error {
 	all, err := h.Host.Devices(ctx)
 	if err != nil {
 		return err
@@ -157,7 +189,7 @@ func (h Helper) Reset(ctx context.Context, devices []gpu.Device, dryRun bool) er
 		h.printf("%s reset together: they share a reset group\n", names(group))
 	}
 	if dryRun {
-		if err := h.Drain(ctx, group, true); err != nil {
+		if err := h.drain(ctx, group, true); err != nil {
 			return err
 		}
 		h.printf("%s would be reset (dry run)\n", names(group))
@@ -174,14 +206,14 @@ func (h Helper) Reset(ctx context.Context, devices []gpu.Device, dryRun bool) er
 			ours = append(ours, d)
 		}
 	}
-	if err := h.Drain(ctx, group, false); err != nil {
-		return errors.Join(err, h.Uncordon(ctx, ours))
+	if err := h.drain(ctx, group, false); err != nil {
+		return errors.Join(err, h.uncordon(ctx, ours))
 	}
 
 	if err := h.resetAndCheck(ctx, group); err != nil {
 		return errors.Join(fmt.Errorf("%w (left cordoned)", err), h.startUnits(ctx))
 	}
-	if err := h.Uncordon(ctx, ours); err != nil {
+	if err := h.uncordon(ctx, ours); err != nil {
 		return err
 	}
 	h.printf("%s reset\n", names(group))

@@ -28,6 +28,11 @@ type maps struct {
 func (m maps) Close() error { return errors.Join(m.cordoned.Close(), m.exempt.Close()) }
 
 func (c Cordoner) Cordon(_ context.Context, f gpu.DeviceFile) error {
+	unlock, err := c.lock(true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	m, err := c.load()
 	if err != nil {
 		return err
@@ -37,6 +42,14 @@ func (c Cordoner) Cordon(_ context.Context, f gpu.DeviceFile) error {
 }
 
 func (c Cordoner) Uncordon(_ context.Context, f gpu.DeviceFile) error {
+	unlock, err := c.lock(false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
 	m, err := c.pinned()
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
@@ -72,6 +85,11 @@ func (c Cordoner) Cordoned(_ context.Context, f gpu.DeviceFile) (bool, error) {
 // program lets through. Its children inherit the cgroup. Release moves the
 // process back and removes the cgroup. It needs cgroup v2 at DefaultCgroup.
 func (c Cordoner) Exempt(_ context.Context) (func() error, error) {
+	unlock, err := c.lock(true)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 	home, err := ownCgroup()
 	if err != nil {
 		return nil, err
@@ -84,7 +102,15 @@ func (c Cordoner) Exempt(_ context.Context) (func() error, error) {
 	if err := unix.Stat(dir, &st); err != nil {
 		return nil, errors.Join(err, os.Remove(dir))
 	}
-	release := func() error { return c.unexempt(home, dir, st.Ino) }
+	undo := func() error { return c.unexempt(home, dir, st.Ino) }
+	release := func() error {
+		unlock, err := c.lock(false)
+		if err != nil {
+			return errors.Join(err, moveTo(home), os.Remove(dir))
+		}
+		defer unlock()
+		return undo()
+	}
 
 	m, err := c.load()
 	if err != nil {
@@ -92,10 +118,10 @@ func (c Cordoner) Exempt(_ context.Context) (func() error, error) {
 	}
 	defer m.Close()
 	if err := m.exempt.Update(st.Ino, uint8(1), ebpf.UpdateAny); err != nil {
-		return nil, errors.Join(fmt.Errorf("exempt cgroup %s: %w", dir, err), release())
+		return nil, errors.Join(fmt.Errorf("exempt cgroup %s: %w", dir, err), undo())
 	}
 	if err := moveTo(dir); err != nil {
-		return nil, errors.Join(err, release())
+		return nil, errors.Join(err, undo())
 	}
 	return release, nil
 }
@@ -137,6 +163,30 @@ func moveTo(dir string) error {
 	return os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte(strconv.Itoa(os.Getpid())), 0o600)
 }
 
+// lock takes an flock on the pin directory, so two processes never load,
+// change and unload the pinned program at the same time.
+func (c Cordoner) lock(create bool) (func(), error) {
+	if create {
+		if err := os.MkdirAll(c.pinDir(), 0o700); err != nil {
+			return nil, err
+		}
+	}
+	dir, err := os.Open(c.pinDir())
+	if err != nil {
+		return nil, err
+	}
+	for {
+		err = unix.Flock(int(dir.Fd()), unix.LOCK_EX)
+		if !errors.Is(err, unix.EINTR) {
+			break
+		}
+	}
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("lock %s: %w", c.pinDir(), err), dir.Close())
+	}
+	return func() { _ = dir.Close() }, nil
+}
+
 func (c Cordoner) pinDir() string {
 	if c.PinDir == "" {
 		return DefaultPinDir
@@ -169,9 +219,6 @@ func (c Cordoner) load() (maps, error) {
 	m, err := c.pinned()
 	if err == nil || !errors.Is(err, os.ErrNotExist) {
 		return m, err
-	}
-	if err := os.MkdirAll(c.pinDir(), 0o700); err != nil {
-		return maps{}, err
 	}
 	var objs cordonObjects
 	if err := loadCordonObjects(&objs, nil); err != nil {
