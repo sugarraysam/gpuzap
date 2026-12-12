@@ -17,6 +17,7 @@ until it changes status.
 | A7 | Fabric Manager stays running across a reset; stopping it loses fabric state. | docs | [FM guide](https://docs.nvidia.com/datacenter/tesla/fabric-manager-user-guide/index.html#initializing-nvswitch-and-nvlink) |
 | A8 | PCI ID: H100 SXM5 80GB is `10de:2330`. | docs | [10de:2330](https://pci-ids.ucw.cz/read/PC/10de/2330) |
 | A9 | Opening a cordoned device fails with `EBUSY`. | tested | [cgroup v2 device controller](https://docs.kernel.org/admin-guide/cgroup-v2.html#device-controller), [`linux/cordon` test](../../linux/cordon/cordon_linux_test.go) |
+| A9b | A cordon with a lease lapses when nobody renews it, and the device opens again. | tested | [`linux/cordon` test](../../linux/cordon/cordon_linux_test.go) |
 | A10 | A daemon that starts while some GPUs are cordoned opens the others and keeps running. | unverified | |
 | A11 | PCI addresses and UUIDs are made up; nothing parses them. | n/a | |
 

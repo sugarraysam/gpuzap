@@ -13,8 +13,8 @@ const (
 )
 
 // Cordoner keeps the cordoned devices in a BPF map pinned under PinDir, so a
-// cordon outlives the gpuzap process that set it. The program is loaded on the
-// first cordon and unloaded once nothing is cordoned.
+// cordon outlives the gpuzap process that set it, until its lease lapses. The
+// program is loaded on the first cordon and unloaded once nothing is cordoned.
 type Cordoner struct {
 	PinDir string
 	Cgroup string

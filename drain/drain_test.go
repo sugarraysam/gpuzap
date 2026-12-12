@@ -3,6 +3,7 @@ package drain_test
 import (
 	"bytes"
 	"context"
+	"errors"
 	"path/filepath"
 	"syscall"
 	"testing"
@@ -271,6 +272,100 @@ func TestRunsWaitForTheHostLock(t *testing.T) {
 			require.NoError(t, tt.run(t.Context(), e.helper(), e.gpus("gpu3")))
 		})
 	}
+}
+
+func TestCordonsWhenTheRunEnds(t *testing.T) {
+	const lease = 30 * time.Millisecond
+	tests := []struct {
+		name         string
+		run          func(ctx context.Context, e *emulator, h drain.Helper) error
+		wantErr      string
+		wantCordoned []string
+	}{
+		{
+			name:         "cordon is permanent",
+			run:          func(ctx context.Context, e *emulator, h drain.Helper) error { return h.Cordon(ctx, e.gpus("gpu3")) },
+			wantCordoned: []string{"/dev/nvidia3"},
+		},
+		{
+			name: "a drained GPU stays cordoned",
+			run: func(ctx context.Context, e *emulator, h drain.Helper) error {
+				return h.Drain(ctx, e.gpus("gpu3"), false)
+			},
+			wantCordoned: []string{"/dev/nvidia3"},
+		},
+		{
+			name: "a failed reset leaves its cordons",
+			run: func(ctx context.Context, e *emulator, h drain.Helper) error {
+				require.NoError(t, e.host.Inject(e.gpus("gpu3")[0], fakenvidia.Fault{FailReset: true}))
+				return h.Reset(ctx, e.gpus("gpu3"), false)
+			},
+			wantErr:      "GPU reset failed",
+			wantCordoned: []string{"/dev/nvidia3"},
+		},
+		{
+			name: "a run that died stops renewing its lease and the cordon lapses",
+			run: func(ctx context.Context, e *emulator, _ drain.Helper) error {
+				return e.host.Cordon(ctx, e.gpus("gpu3")[0].Info().File, lease)
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEmulator(t, "h100")
+			h := e.helper()
+			h.Lease = lease
+
+			err := tt.run(t.Context(), e, h)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			time.Sleep(4 * lease)
+			require.Equal(t, tt.wantCordoned, e.cordoned())
+		})
+	}
+}
+
+// slowReset is a host whose resets take a while and check, at the end, that
+// the device is still cordoned.
+type slowReset struct {
+	fakenvidia.Host
+	took        time.Duration
+	stillClosed *bool
+}
+
+func (h slowReset) Devices(ctx context.Context) ([]gpu.Device, error) {
+	all, err := h.Host.Devices(ctx)
+	for i, d := range all {
+		all[i] = slowDevice{Device: d, host: h}
+	}
+	return all, err
+}
+
+type slowDevice struct {
+	gpu.Device
+	host slowReset
+}
+
+func (d slowDevice) Reset(ctx context.Context) error {
+	time.Sleep(d.host.took)
+	cordoned, err := d.host.Cordoned(ctx, d.Info().File)
+	*d.host.stillClosed = cordoned
+	return errors.Join(err, d.Device.Reset(ctx))
+}
+
+func TestResetRenewsItsLease(t *testing.T) {
+	e := newEmulator(t, "h100")
+	var stillClosed bool
+	e.view = slowReset{Host: e.host, took: 200 * time.Millisecond, stillClosed: &stillClosed}
+	h := e.helper()
+	h.Lease = 30 * time.Millisecond
+
+	require.NoError(t, h.Reset(t.Context(), e.gpus("gpu3"), false))
+	require.True(t, stillClosed, "the cordon held through a reset longer than its lease")
+	require.Empty(t, e.cordoned())
 }
 
 // stuckUnits is a host whose units ignore a stop.

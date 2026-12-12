@@ -10,11 +10,13 @@ struct device {
 	__u32 minor;
 };
 
+// The value is when the cordon lapses, in bpf_ktime_get_boot_ns() time, or 0
+// for never: a run that dies stops renewing its lease and the device reopens.
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, 1024);
 	__type(key, struct device);
-	__type(value, __u8);
+	__type(value, __u64);
 } cordoned SEC(".maps");
 
 // Cgroup ids whose processes are let through: gpuzap's own reset.
@@ -34,7 +36,11 @@ static __always_inline int is_cordoned(struct bpf_cgroup_dev_ctx *ctx)
 	if (!((ctx->access_type >> 16) & (BPF_DEVCG_ACC_READ | BPF_DEVCG_ACC_WRITE)))
 		return 0;
 	struct device dev = { .major = ctx->major, .minor = ctx->minor };
-	return bpf_map_lookup_elem(&cordoned, &dev) != NULL;
+	__u64 *lapses = bpf_map_lookup_elem(&cordoned, &dev);
+	if (!lapses)
+		return 0;
+	__u64 at = *lapses;
+	return at == 0 || bpf_ktime_get_boot_ns() < at;
 }
 
 // Opening a cordoned character device fails with EBUSY: try again later.

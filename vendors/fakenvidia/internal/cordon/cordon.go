@@ -4,7 +4,7 @@ package cordon
 
 import (
 	"context"
-	"slices"
+	"time"
 
 	"github.com/sugarraysam/gpuzap/gpu"
 	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/machine"
@@ -14,18 +14,16 @@ type Cordoner struct {
 	Store machine.Store
 }
 
-func (c Cordoner) Cordon(_ context.Context, f gpu.DeviceFile) error {
+func (c Cordoner) Cordon(_ context.Context, f gpu.DeviceFile, lease time.Duration) error {
 	return c.Store.Update(func(s *machine.State) error {
-		if !s.IsCordoned(f.Path) {
-			s.Cordoned = append(s.Cordoned, f.Path)
-		}
+		s.Cordon(f.Path, lease)
 		return nil
 	})
 }
 
 func (c Cordoner) Uncordon(_ context.Context, f gpu.DeviceFile) error {
 	return c.Store.Update(func(s *machine.State) error {
-		s.Cordoned = slices.DeleteFunc(s.Cordoned, func(p string) bool { return p == f.Path })
+		s.Uncordon(f.Path)
 		return nil
 	})
 }

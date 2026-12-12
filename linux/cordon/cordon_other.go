@@ -5,11 +5,15 @@ package cordon
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/sugarraysam/gpuzap/gpu"
 )
 
-func (Cordoner) Cordon(context.Context, gpu.DeviceFile) error   { return errors.ErrUnsupported }
+func (Cordoner) Cordon(context.Context, gpu.DeviceFile, time.Duration) error {
+	return errors.ErrUnsupported
+}
+
 func (Cordoner) Uncordon(context.Context, gpu.DeviceFile) error { return errors.ErrUnsupported }
 
 func (Cordoner) Cordoned(context.Context, gpu.DeviceFile) (bool, error) {

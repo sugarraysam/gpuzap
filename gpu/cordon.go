@@ -1,12 +1,19 @@
 package gpu
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // Cordoner stops new processes from opening a device file. Processes that
 // already hold it keep it.
 type Cordoner interface {
-	Cordon(ctx context.Context, f DeviceFile) error
+	// Cordon cordons f until Uncordon. With a lease above zero the cordon
+	// lapses after lease unless Cordon is called again, so a cordon whose
+	// owner died fails open.
+	Cordon(ctx context.Context, f DeviceFile, lease time.Duration) error
 	Uncordon(ctx context.Context, f DeviceFile) error
+	// Cordoned is false once a lease has lapsed.
 	Cordoned(ctx context.Context, f DeviceFile) (bool, error)
 	// Exempt lets the calling process, and every process it starts, open
 	// cordoned devices until release is called, so a reset tool that opens

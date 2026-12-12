@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/cilium/ebpf"
 	"github.com/cilium/ebpf/link"
@@ -29,7 +30,27 @@ type maps struct {
 
 func (m maps) Close() error { return errors.Join(m.cordoned.Close(), m.exempt.Close()) }
 
-func (c Cordoner) Cordon(_ context.Context, f gpu.DeviceFile) error {
+// lapsesAt is when a cordon taken now with lease lapses, on the clock
+// bpf_ktime_get_boot_ns reads; 0 is never.
+func lapsesAt(lease time.Duration) (uint64, error) {
+	if lease <= 0 {
+		return 0, nil
+	}
+	now, err := bootNanos()
+	return now + uint64(lease), err
+}
+
+func bootNanos() (uint64, error) {
+	var ts unix.Timespec
+	if err := unix.ClockGettime(unix.CLOCK_BOOTTIME, &ts); err != nil {
+		return 0, err
+	}
+	return uint64(ts.Nano()), nil //nolint:gosec // boot time is positive
+}
+
+func lapsed(at, now uint64) bool { return at != 0 && now >= at }
+
+func (c Cordoner) Cordon(_ context.Context, f gpu.DeviceFile, lease time.Duration) error {
 	unlock, err := c.lock(true)
 	if err != nil {
 		return err
@@ -40,7 +61,11 @@ func (c Cordoner) Cordon(_ context.Context, f gpu.DeviceFile) error {
 		return err
 	}
 	defer m.Close()
-	return m.cordoned.Update(keyOf(f), uint8(1), ebpf.UpdateAny)
+	at, err := lapsesAt(lease)
+	if err != nil {
+		return err
+	}
+	return m.cordoned.Update(keyOf(f), at, ebpf.UpdateAny)
 }
 
 func (c Cordoner) Uncordon(_ context.Context, f gpu.DeviceFile) error {
@@ -75,12 +100,16 @@ func (c Cordoner) Cordoned(_ context.Context, f gpu.DeviceFile) (bool, error) {
 		return false, err
 	}
 	defer m.Close()
-	var v uint8
-	err = m.Lookup(keyOf(f), &v)
+	var at uint64
+	err = m.Lookup(keyOf(f), &at)
 	if errors.Is(err, ebpf.ErrKeyNotExist) {
 		return false, nil
 	}
-	return err == nil, err
+	if err != nil {
+		return false, err
+	}
+	now, err := bootNanos()
+	return !lapsed(at, now), err
 }
 
 // Exempt moves the calling process into a new cgroup under Cgroup whose id the
@@ -262,10 +291,10 @@ func (c Cordoner) attach(prog *ebpf.Program, m maps) error {
 
 // unloadIfUnused detaches the program once nothing is cordoned or exempt.
 func (c Cordoner) unloadIfUnused(m maps) error {
-	if err := c.prune(m); err != nil {
+	if err := errors.Join(c.prune(m), dropLapsed(m.cordoned)); err != nil {
 		return err
 	}
-	if !empty[cordonDevice](m.cordoned) || !empty[uint64](m.exempt) {
+	if !empty[cordonDevice, uint64](m.cordoned) || !empty[uint64, uint8](m.exempt) {
 		return nil
 	}
 	return c.unpin("cordoned", "exempt", "link")
@@ -317,6 +346,30 @@ func (c Cordoner) prune(m maps) error {
 	return errors.Join(errs...)
 }
 
+func dropLapsed(cordoned *ebpf.Map) error {
+	now, err := bootNanos()
+	if err != nil {
+		return err
+	}
+	var (
+		dev   cordonDevice
+		at    uint64
+		stale []cordonDevice
+	)
+	for iter := cordoned.Iterate(); iter.Next(&dev, &at); {
+		if lapsed(at, now) {
+			stale = append(stale, dev)
+		}
+	}
+	var errs []error
+	for _, dev := range stale {
+		if err := cordoned.Delete(dev); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(errs...)
+}
+
 // populated reports whether any process is in the cgroup at dir or below it.
 func populated(dir string) (bool, error) {
 	events, err := os.ReadFile(filepath.Join(dir, "cgroup.events"))
@@ -342,10 +395,10 @@ func (c Cordoner) unpin(names ...string) error {
 	return err
 }
 
-func empty[K any](m *ebpf.Map) bool {
+func empty[K, V any](m *ebpf.Map) bool {
 	var (
 		k K
-		v uint8
+		v V
 	)
 	return !m.Iterate().Next(&k, &v)
 }
