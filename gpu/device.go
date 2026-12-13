@@ -1,6 +1,6 @@
 // Package gpu declares what gpuzap needs from a host: its devices, the
-// processes holding them, a way to cordon a device and a way to stop and
-// start systemd units. Vendors implement Host; package drain works on any Host.
+// processes holding them, a way to cordon a device, and ways to stop systemd
+// units and Kubernetes containers. Vendors implement Host; package drain works on any Host.
 package gpu
 
 import "context"
