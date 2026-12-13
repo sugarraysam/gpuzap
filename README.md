@@ -90,6 +90,19 @@ drain; `--keep-pods` leaves matching pods running, for a drain that does not
 reset. To move pods off a GPU for good, evict them through the API server
 instead.
 
+## When a run fails or is interrupted
+
+`drain` and `reset` stop on SIGINT, SIGTERM or SIGHUP and put the host back
+before they exit. A reset interrupted before it reaches the GPU reopens it and
+starts the units it stopped. A reset interrupted during the reset itself
+leaves the GPU cordoned, because the GPU's state is then unknown. A second
+signal exits at once, without cleaning up.
+
+A run killed outright (SIGKILL, the OOM killer) cannot clean up. Its leased
+cordons lapse within 15 seconds, but the units it stopped stay stopped.
+`gpuzap uncordon all` reopens every GPU and starts those units again, and so
+does a reboot.
+
 ## Requirements
 
 The Linux libraries need root, Linux 6.6 or later with BTF, and cgroup v2.
