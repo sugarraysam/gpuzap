@@ -1,5 +1,8 @@
 # gpuzap
 
+[![ci](https://github.com/sugarraysam/gpuzap/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sugarraysam/gpuzap/actions/workflows/ci.yml)
+[![nightly](https://github.com/sugarraysam/gpuzap/actions/workflows/nightly.yml/badge.svg)](https://github.com/sugarraysam/gpuzap/actions/workflows/nightly.yml)
+
 Cordon, drain and reset GPUs on a Linux host, the way `kubectl` cordons and
 drains nodes.
 

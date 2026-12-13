@@ -1,0 +1,154 @@
+name: nightly
+
+on:
+  schedule:
+    - cron: "23 4 * * *"
+  workflow_dispatch:
+    inputs:
+      chaos_runs:
+        description: TestResetChaos runs
+        default: "20000"
+      resets:
+        description: Resets in a row, on the emulator and on GPU hardware
+        default: "200"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: nightly
+  cancel-in-progress: false
+
+jobs:
+  chaos:
+    name: chaos (random resets, faults and interrupts)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - run: go test -count=1 -timeout 55m -run TestResetChaos ./drain/
+        env:
+          GPUZAP_CHAOS_RUNS: ${{ inputs.chaos_runs || '20000' }}
+
+  e2e:
+    name: e2e (emulator)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - run: make test-e2e
+        env:
+          GPUZAP_E2E_RESETS: ${{ inputs.resets || '200' }}
+          GPUZAP_E2E_REPORT: ${{ runner.temp }}/e2e-report.md
+      - if: always()
+        run: cat "$RUNNER_TEMP/e2e-report.md" >>"$GITHUB_STEP_SUMMARY" || true
+
+  flakes:
+    name: flakes (go test -race, 10 shuffled runs)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - run: go test -race -shuffle=on -count=10 ./...
+
+  test-kernel:
+    name: make test-kernel (linux ${{ matrix.kernel }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [amd64, arm64]
+        kernel: ["6.6", "6.8", "6.12", "6.18", "7.1", stable, mainline]
+        exclude:
+          # ci-kernels publishes 6.8 for amd64 only.
+          - arch: arm64
+            kernel: "6.8"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - name: Install QEMU and open /dev/kvm
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends qemu-system-x86 qemu-system-arm cpio
+          if [ -e /dev/kvm ]; then sudo chmod 0666 /dev/kvm; fi
+      - run: make test-kernel KERNELS="$KERNEL"
+        env:
+          KERNEL: ${{ matrix.kernel }}
+
+  # Runs once a self-hosted runner labelled gpu-nvidia is registered and the
+  # repository variable NVIDIA_RUNNER is true; see TESTING.md. Never on pull
+  # requests: the runner resets its GPUs as root.
+  hardware:
+    name: e2e (NVIDIA hardware)
+    if: vars.NVIDIA_RUNNER == 'true'
+    runs-on: [self-hosted, linux, gpu-nvidia]
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - run: nvidia-smi
+      - run: make test-hw RESETS="$RESETS"
+        env:
+          RESETS: ${{ inputs.resets || '200' }}
+      - if: always()
+        run: cat bin/e2e-report.md >>"$GITHUB_STEP_SUMMARY" || true
+
+  report:
+    name: open an issue when a scheduled run fails
+    needs: [chaos, e2e, flakes, test-kernel, hardware]
+    if: failure() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      issues: write
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          issue=$(gh issue list --state open --search 'in:title "Nightly failed"' --json number --jq '.[0].number')
+          if [ -n "$issue" ]; then
+            gh issue comment "$issue" --body "Failed again: $url"
+          else
+            gh issue create --title "Nightly failed" --body "The nightly failed: $url"
+          fi

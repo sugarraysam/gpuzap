@@ -64,8 +64,11 @@ fmt: ## Format code (gofumpt + goimports)
 	$(TOOL) golangci-lint fmt
 
 .PHONY: lint
-lint: ## Run golangci-lint
+lint: ## Run golangci-lint, also for GOOS=linux on other hosts
 	$(TOOL) golangci-lint run
+ifneq ($(shell $(GO) env GOOS),linux)
+	GOOS=linux $$($(TOOL) -n golangci-lint) run
+endif
 
 .PHONY: lint-fix
 lint-fix: ## Run golangci-lint and apply its fixes
