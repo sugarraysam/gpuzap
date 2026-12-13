@@ -24,7 +24,9 @@ type GPU struct {
 	Minor      uint32
 }
 
-// List reads root, the host's / as an fs.FS, and returns the GPUs by minor.
+// List reads root, the host's / as an fs.FS, and returns the GPUs by minor,
+// leaving out those the driver excludes. UUID is empty while the driver does
+// not know it yet (ASSUMPTIONS.md N1, N7).
 func List(root fs.FS) ([]GPU, error) {
 	entries, err := fs.ReadDir(root, gpusDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -35,20 +37,22 @@ func List(root fs.FS) ([]GPU, error) {
 	}
 	gpus := make([]GPU, 0, len(entries))
 	for _, e := range entries {
-		g, err := read(root, e.Name())
+		g, excluded, err := read(root, e.Name())
 		if err != nil {
 			return nil, fmt.Errorf("gpu %s: %w", e.Name(), err)
 		}
-		gpus = append(gpus, g)
+		if !excluded {
+			gpus = append(gpus, g)
+		}
 	}
 	slices.SortFunc(gpus, func(a, b GPU) int { return cmp.Compare(a.Minor, b.Minor) })
 	return gpus, nil
 }
 
-func read(root fs.FS, bdf string) (GPU, error) {
+func read(root fs.FS, bdf string) (g GPU, excluded bool, err error) {
 	info, err := fs.ReadFile(root, path.Join(gpusDir, bdf, "information"))
 	if err != nil {
-		return GPU{}, err
+		return GPU{}, false, err
 	}
 	fields := map[string]string{}
 	scan := bufio.NewScanner(strings.NewReader(string(info)))
@@ -57,23 +61,29 @@ func read(root fs.FS, bdf string) (GPU, error) {
 			fields[strings.TrimSpace(k)] = strings.TrimSpace(v)
 		}
 	}
-	g := GPU{Model: fields["Model"], UUID: fields["GPU UUID"], PCIAddress: fields["Bus Location"]}
+	if fields["GPU Excluded"] == "Yes" {
+		return GPU{}, true, nil
+	}
+	g = GPU{Model: fields["Model"], UUID: fields["GPU UUID"], PCIAddress: fields["Bus Location"]}
+	if strings.Contains(g.UUID, "?") {
+		g.UUID = ""
+	}
 	if g.PCIAddress == "" {
 		g.PCIAddress = bdf
 	}
 	minor, err := strconv.ParseUint(fields["Device Minor"], 10, 32)
 	if err != nil {
-		return GPU{}, fmt.Errorf("device minor: %w", err)
+		return GPU{}, false, fmt.Errorf("device minor: %w", err)
 	}
 	g.Minor = uint32(minor)
 	id, err := fs.ReadFile(root, path.Join("sys/bus/pci/devices", g.PCIAddress, "device"))
 	if err != nil {
-		return GPU{}, err
+		return GPU{}, false, err
 	}
 	device, err := strconv.ParseUint(strings.TrimPrefix(strings.TrimSpace(string(id)), "0x"), 16, 16)
 	if err != nil {
-		return GPU{}, fmt.Errorf("pci device id: %w", err)
+		return GPU{}, false, fmt.Errorf("pci device id: %w", err)
 	}
 	g.PCIDevice = uint16(device)
-	return g, nil
+	return g, false, nil
 }

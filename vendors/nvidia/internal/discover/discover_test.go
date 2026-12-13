@@ -9,11 +9,20 @@ import (
 	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/discover"
 )
 
-// information is the layout nv_procfs_read_gpu_info prints; the values are made up.
-func information(model, uuid, bdf, minor string) *fstest.MapFile {
+// information is the layout nv_procfs_read_gpu_info prints; the values are made
+// up. An empty uuid leaves the line out, as the driver does.
+func information(model, uuid, bdf, minor string, excluded ...string) *fstest.MapFile {
+	uuidLine := ""
+	if uuid != "" {
+		uuidLine = "GPU UUID: \t " + uuid + "\n"
+	}
+	excl := "No"
+	if len(excluded) > 0 {
+		excl = excluded[0]
+	}
 	return &fstest.MapFile{Data: []byte("Model: \t\t " + model + "\n" +
 		"IRQ:   \t\t 0\n" +
-		"GPU UUID: \t " + uuid + "\n" +
+		uuidLine +
 		"Video BIOS: \t 00.00.00.00.00\n" +
 		"Bus Type: \t PCIe\n" +
 		"DMA Size: \t 52 bits\n" +
@@ -21,7 +30,7 @@ func information(model, uuid, bdf, minor string) *fstest.MapFile {
 		"Bus Location: \t " + bdf + "\n" +
 		"Device Minor: \t " + minor + "\n" +
 		"GPU Firmware: \t N/A\n" +
-		"GPU Excluded:\t No\n")}
+		"GPU Excluded:\t " + excl + "\n")}
 }
 
 func TestList(t *testing.T) {
@@ -42,6 +51,30 @@ func TestList(t *testing.T) {
 			want: []discover.GPU{
 				{Model: "NVIDIA H200", UUID: "GPU-00000000-0000-0000-0000-000000000000", PCIAddress: "0000:18:00.0", PCIDevice: 0x2335, Minor: 0},
 				{Model: "NVIDIA H100 80GB HBM3", UUID: "GPU-00000000-0000-0000-0000-000000000001", PCIAddress: "0000:9a:00.0", PCIDevice: 0x2330, Minor: 1},
+			},
+		},
+		{
+			name: "an excluded GPU is left out",
+			fsys: fstest.MapFS{
+				"proc/driver/nvidia/gpus/0000:18:00.0/information": information("NVIDIA H200", "GPU-00000000-0000-0000-0000-000000000000", "0000:18:00.0", "0", "Yes"),
+				"proc/driver/nvidia/gpus/0000:2a:00.0/information": information("NVIDIA H200", "GPU-00000000-0000-0000-0000-000000000001", "0000:2a:00.0", "1"),
+				"sys/bus/pci/devices/0000:2a:00.0/device":          {Data: []byte("0x2335\n")},
+			},
+			want: []discover.GPU{
+				{Model: "NVIDIA H200", UUID: "GPU-00000000-0000-0000-0000-000000000001", PCIAddress: "0000:2a:00.0", PCIDevice: 0x2335, Minor: 1},
+			},
+		},
+		{
+			name: "a UUID the driver does not know yet is empty",
+			fsys: fstest.MapFS{
+				"proc/driver/nvidia/gpus/0000:18:00.0/information": information("NVIDIA H200", "GPU-????????-????-????-????-????????????", "0000:18:00.0", "0"),
+				"sys/bus/pci/devices/0000:18:00.0/device":          {Data: []byte("0x2335\n")},
+				"proc/driver/nvidia/gpus/0000:2a:00.0/information": information("NVIDIA H200", "", "0000:2a:00.0", "1"),
+				"sys/bus/pci/devices/0000:2a:00.0/device":          {Data: []byte("0x2335\n")},
+			},
+			want: []discover.GPU{
+				{Model: "NVIDIA H200", PCIAddress: "0000:18:00.0", PCIDevice: 0x2335, Minor: 0},
+				{Model: "NVIDIA H200", PCIAddress: "0000:2a:00.0", PCIDevice: 0x2335, Minor: 1},
 			},
 		},
 		{
