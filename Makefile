@@ -8,7 +8,7 @@ LDFLAGS := -s -w -X main.version=$(VERSION)
 
 .PHONY: help
 help: ## Show this help
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 .PHONY: build
 build: ## Build bin/gpuzap for the host platform
@@ -28,6 +28,18 @@ test: ## Run unit tests with the race detector
 test-root: ## Run the tests that need root (eBPF, systemd) on this Linux host
 	$(GO) test -c -o bin/root-tests/ ./linux/...
 	for t in bin/root-tests/*.test; do sudo $$t -test.v || exit 1; done
+
+.PHONY: test-e2e
+test-e2e: ## Run the e2e suite: the gpuzap binary against the fakenvidia emulator
+	$(GO) test -count=1 -v ./internal/e2e/
+
+RESETS ?= 20
+
+.PHONY: test-hw
+test-hw: build ## Run the e2e suite as root on this machine's NVIDIA GPUs, which it resets (RESETS=20)
+	$(GO) test -c -o bin/e2e.test ./internal/e2e
+	sudo env GPUZAP_E2E_VENDOR=nvidia GPUZAP_E2E_BINARY=$(CURDIR)/$(BIN) GPUZAP_E2E_RESETS=$(RESETS) \
+		GPUZAP_E2E_REPORT=$(CURDIR)/bin/e2e-report.md bin/e2e.test -test.v -test.count=1
 
 KERNELS ?= 6.6 6.8 6.12 6.18 stable
 
