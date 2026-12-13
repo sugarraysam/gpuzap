@@ -27,6 +27,10 @@ func TestDevices(t *testing.T) {
 	}{
 		{name: "H100 SXM5 resets alone", pciDevice: "0x2330", wantGroup: "0000:18:00.0"},
 		{name: "H200 SXM resets alone", pciDevice: "0x2335", wantGroup: "0000:18:00.0"},
+		{name: "H100 SXM5 64GB resets alone", pciDevice: "0x2337", wantGroup: "0000:18:00.0"},
+		{name: "H100 SXM5 94GB resets alone", pciDevice: "0x2339", wantGroup: "0000:18:00.0"},
+		{name: "H800 SXM5 resets alone", pciDevice: "0x2324", wantGroup: "0000:18:00.0"},
+		{name: "H100 PCIe has no reset group yet", pciDevice: "0x2331", wantUnsupport: true},
 		{name: "an unknown model has no reset group", pciDevice: "0x2901", wantUnsupport: true},
 	}
 	for _, tt := range tests {

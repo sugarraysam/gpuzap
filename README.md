@@ -57,8 +57,8 @@ gpuzap drain gpu3 && gpuzap reset gpu3 && gpuzap uncordon gpu3
 ```
 
 `all` stands for every GPU, and a GPU can be named by its name, UUID or PCI
-address. The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100, H200);
-it is not yet proven on hardware. A model gpuzap does not know is listed,
+address. The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100,
+H200, H800 SXM); it is not yet proven on hardware. A model gpuzap does not know is listed,
 cordoned and drained, but never reset.
 
 ## Kubernetes pods
