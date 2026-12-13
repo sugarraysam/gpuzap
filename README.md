@@ -15,6 +15,27 @@ drains nodes.
 | `uncordon` | reopen the GPU and restart the stopped units; the kubelet restarts the stopped containers |
 | — | `reset`: drain the GPU and every GPU that resets with it, reset, check health, uncordon |
 
+## Install
+
+gpuzap is one static binary for Linux on amd64 or arm64. Take it from
+[Releases](https://github.com/sugarraysam/gpuzap/releases) and check it
+was built by this repository's release workflow from a signed tag:
+
+```bash
+v=v0.1.0-alpha arch=amd64   # or arm64
+base=https://github.com/sugarraysam/gpuzap/releases/download/$v
+curl -fsSLO "$base/gpuzap_linux_$arch" -O "$base/checksums.txt" -O "$base/checksums.txt.sigstore.json"
+cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+  --certificate-identity "https://github.com/sugarraysam/gpuzap/.github/workflows/release.yml@refs/tags/$v" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+sha256sum --ignore-missing -c checksums.txt
+sudo install -m 0755 "gpuzap_linux_$arch" /usr/local/bin/gpuzap
+```
+
+`gh attestation verify gpuzap_linux_$arch --repo sugarraysam/gpuzap` checks
+its build provenance instead of cosign. Each binary has an SPDX SBOM next to
+it, and `gpuzap completion bash|zsh|fish` prints shell completions.
+
 ## Try it
 
 The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100, H200);
