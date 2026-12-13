@@ -55,7 +55,7 @@ func New(statePath string) Host {
 	}
 }
 
-func (h Host) UnitPolicy() gpu.UnitPolicy { return nvidia.UnitPolicy() }
+func (h Host) HolderPolicy() gpu.HolderPolicy { return nvidia.HolderPolicy() }
 
 func (h Host) Devices(context.Context) (devices []gpu.Device, err error) {
 	err = h.store.View(func(s *machine.State) error {

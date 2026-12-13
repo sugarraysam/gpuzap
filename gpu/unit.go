@@ -8,10 +8,3 @@ type UnitManager interface {
 	// StartUnit starts the unit when it is installed and enabled, and does nothing otherwise.
 	StartUnit(ctx context.Context, name string) error
 }
-
-// UnitPolicy names the systemd units a drain stops (Evict) and the vendor
-// daemons that may keep a device open across a reset (Keep).
-type UnitPolicy struct {
-	Evict []string
-	Keep  []string
-}

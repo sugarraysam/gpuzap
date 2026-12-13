@@ -8,7 +8,7 @@ drains nodes.
 | Node | GPU (`gpu.Device`) |
 | Pod on a node | process holding `/dev/nvidiaN` (`gpu.Holder`) |
 | `cordon` | new opens of the GPU fail with `EBUSY` (an eBPF cgroup device program); gpuzap's own reset is exempt. The cordons a drain or reset takes are leased while it runs, so a gpuzap that dies fails open |
-| `drain` | cordon, stop the systemd units and the Kubernetes containers you evict that hold the GPU, refuse if anything else holds it |
+| `drain` | cordon, stop the systemd units and the Kubernetes containers that hold the GPU, keep the vendor's daemons, refuse if anything else holds it |
 | `uncordon` | reopen the GPU and restart the stopped units; the kubelet restarts the stopped containers |
 | — | `reset`: drain the GPU and every GPU that resets with it, reset, check health, uncordon |
 
@@ -33,15 +33,15 @@ export GPUZAP_VENDOR=fakenvidia
 ## Kubernetes pods
 
 A GPU on a Kubernetes node is held by containers of pods. `drain` and
-`reset` stop the ones you pick with a label selector, through the node's
-container runtime (CRI, the socket `crictl` uses), and never touch a pod on
-another GPU:
+`reset` stop every container holding the GPU, through the node's container
+runtime (containerd or CRI-O, over the CRI socket `crictl` uses), and never
+touch a pod on another GPU:
 
 ```bash
 ./bin/gpuzap emulator hold gpu3 --pod ml/trainer-0/trainer --labels app=trainer
 ./bin/gpuzap emulator hold gpu5 --pod ml/trainer-1/trainer --labels app=trainer
-./bin/gpuzap get holders gpu3 --evict-pods app=trainer
-./bin/gpuzap reset gpu3 --evict-pods app=trainer   # trainer-1 on gpu5 keeps running
+./bin/gpuzap get holders gpu3
+./bin/gpuzap reset gpu3            # trainer-1 on gpu5 keeps running
 ```
 
 gpuzap stops the container; it does not evict or delete the pod. The pod
@@ -52,12 +52,19 @@ once gpu3 is uncordoned the next restart lands on it again. The cost is a
 short `CrashLoopBackOff` and up to the kubelet's maximum back-off (5 minutes
 by default) before the pod runs again.
 
-This suits pods with `restartPolicy: Always`. A Job's pod (`Never`,
-`OnFailure`) ends when its container stops, so leave it out of the
-selector. To move pods off a GPU for good, evict them through the API
-server instead. `--keep-pods` names containers a reset can live with, such
-as `nvidia-persistenced` in a driver container. Every other container
-holding the GPU refuses the drain.
+The vendor's daemons stay, wherever they run: a reset tolerates them, and
+stopping the GPU Operator's driver container would unload the driver for
+every GPU. gpuzap keeps them by process name (`nvidia-persistenced`,
+`nv-fabricmanager`), and refuses to stop a container that runs one. Nothing
+else may stay: the reset fails while any other process holds the GPU.
+
+A pod restarts in place under `restartPolicy: Always`, and under
+`OnFailure` when its process exits non-zero. Otherwise it ends, and a Job
+may replace it on another node. `--evict-pods` narrows the stop to pods
+matching a label selector, so any other pod holding the GPU refuses the
+drain; `--keep-pods` leaves matching pods running, for a drain that does not
+reset. To move pods off a GPU for good, evict them through the API server
+instead.
 
 ## Requirements
 
@@ -82,7 +89,7 @@ Every package outside `internal/` is public API and follows semver once tagged
 | [`vendors/amd`](vendors/amd) | `New()` returns that vendor's `gpu.Host`; device discovery is not written yet. |
 | [`vendors/fakenvidia`](vendors/fakenvidia) | An emulated NVIDIA host for your own tests. |
 
-A new vendor, in tree or out, is a `gpu.DeviceLister` plus a `gpu.UnitPolicy`
+A new vendor, in tree or out, is a `gpu.DeviceLister` plus a `gpu.HolderPolicy`
 handed to `linux.NewHost`; see [vendors/README.md](vendors/README.md). Replace
 any embedded field of `linux.Host` to swap one part, such as the cordon.
 

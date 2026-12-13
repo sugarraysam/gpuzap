@@ -56,13 +56,13 @@ func newDrain(o *options) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "drain GPU... | all",
-		Short: "Cordon the GPUs and stop the units and evicted pods holding them; refuse if anything else holds them",
-		Example: `  gpuzap drain gpu3
-  gpuzap drain gpu3 --evict-pods ''                      # every pod on gpu3
-  gpuzap drain gpu3 --evict-pods app=trainer --keep-pods app=nvidia-driver`,
+		Short: "Cordon the GPUs and stop the units and pod containers holding them; refuse if anything else holds them",
+		Example: `  gpuzap drain gpu3                          # every pod on gpu3 but the vendor's daemons
+  gpuzap drain gpu3 --evict-pods app=trainer # refuse if another pod holds gpu3
+  gpuzap drain gpu3 --keep-pods app=probe    # leave the probe running`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return onGPUs(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
-				if err := pods.apply(cmd, &h); err != nil {
+				if err := pods.apply(&h); err != nil {
 					return err
 				}
 				return h.Drain(cmd.Context(), gpus, dryRun)
@@ -86,7 +86,7 @@ func newReset(o *options) *cobra.Command {
 		Short: "Drain the GPUs and everything in their reset group, reset, check health, uncordon",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return onGPUs(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
-				if err := pods.apply(cmd, &h); err != nil {
+				if err := pods.apply(&h); err != nil {
 					return err
 				}
 				return h.Reset(cmd.Context(), gpus, dryRun)

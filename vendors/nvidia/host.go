@@ -20,7 +20,7 @@ import (
 // major is the character device major of /dev/nvidiaN (ASSUMPTIONS.md N3).
 const major = 195
 
-func New() linux.Host { return linux.NewHost(devices{root: os.DirFS("/")}, UnitPolicy()) }
+func New() linux.Host { return linux.NewHost(devices{root: os.DirFS("/")}, HolderPolicy()) }
 
 type devices struct {
 	root fs.FS
@@ -52,11 +52,12 @@ func (d devices) Devices(context.Context) ([]gpu.Device, error) {
 	return out, nil
 }
 
-// UnitPolicy follows NVIDIA's reset procedure: stop DCGM, and leave
-// nvidia-persistenced and Fabric Manager running (fakenvidia ASSUMPTIONS.md A3, A6, A7).
-func UnitPolicy() gpu.UnitPolicy {
-	return gpu.UnitPolicy{
-		Evict: []string{"nvidia-dcgm.service"},
-		Keep:  []string{"nvidia-persistenced.service", "nvidia-fabricmanager.service"},
+// HolderPolicy follows NVIDIA's reset procedure: stop DCGM, and leave
+// nvidia-persistenced and Fabric Manager running, on the host or in the GPU
+// Operator's driver container (fakenvidia ASSUMPTIONS.md A3, A6, A7, A17).
+func HolderPolicy() gpu.HolderPolicy {
+	return gpu.HolderPolicy{
+		StopUnits:    []string{"nvidia-dcgm.service"},
+		KeepCommands: []string{"nvidia-persistenced", "nv-fabricmanager"},
 	}
 }

@@ -20,34 +20,29 @@ type podFlags struct {
 
 func (p *podFlags) register(cmd *cobra.Command, grace bool) {
 	cmd.Flags().StringVar(&p.evict, "evict-pods", "",
-		"stop the Kubernetes containers holding the GPUs whose pods match this label selector ('' for every pod); "+
-			"the kubelet restarts them in place, and they back off until the GPUs are uncordoned. Only for pods with restartPolicy Always")
+		"label selector of the pods whose containers holding the GPUs are stopped; every pod when empty. "+
+			"The kubelet restarts them in place, and they back off until the GPUs are uncordoned")
 	cmd.Flags().StringVar(&p.keep, "keep-pods", "",
-		"leave the Kubernetes containers whose pods match this label selector running, such as a driver container's nvidia-persistenced")
+		"label selector of the pods left running; the reset fails while they hold the GPUs. "+
+			"The vendor's daemons, such as nvidia-persistenced, are always kept")
 	if grace {
 		cmd.Flags().DurationVar(&p.grace, "grace-period", 0,
 			"how long a stopped container has to exit before it is killed; 0 uses each pod's terminationGracePeriodSeconds")
 	}
 }
 
-// apply: a selector flag left out picks no pod, and an empty one every pod.
-func (p *podFlags) apply(cmd *cobra.Command, h *drain.Helper) error {
-	parse := func(flag, value string) (labels.Selector, error) {
-		if !cmd.Flags().Changed(flag) {
-			return nil, nil
-		}
-		sel, err := labels.Parse(value)
-		if err != nil {
-			return nil, fmt.Errorf("--%s: %w", flag, err)
-		}
-		return sel, nil
-	}
+func (p *podFlags) apply(h *drain.Helper) error {
 	var err error
-	if h.Pods.Evict, err = parse("evict-pods", p.evict); err != nil {
-		return err
+	h.Pods.Evict = labels.Everything()
+	if p.evict != "" {
+		if h.Pods.Evict, err = labels.Parse(p.evict); err != nil {
+			return fmt.Errorf("--evict-pods: %w", err)
+		}
 	}
-	if h.Pods.Keep, err = parse("keep-pods", p.keep); err != nil {
-		return err
+	if p.keep != "" {
+		if h.Pods.Keep, err = labels.Parse(p.keep); err != nil {
+			return fmt.Errorf("--keep-pods: %w", err)
+		}
 	}
 	h.GracePeriod = p.grace
 	return nil

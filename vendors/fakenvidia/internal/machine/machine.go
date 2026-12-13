@@ -263,7 +263,7 @@ func (s *State) Reset(indices ...int) error {
 			return err
 		}
 		for _, p := range s.Processes {
-			if p.Unit != Persistenced && slices.Contains(p.Paths, g.File().Path) {
+			if p.Command != "nvidia-persistenced" && slices.Contains(p.Paths, g.File().Path) {
 				return fmt.Errorf("%s is currently being used by pid %d (%s)", g.Name(), p.PID, p.Command)
 			}
 		}
