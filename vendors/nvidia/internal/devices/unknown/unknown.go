@@ -28,7 +28,7 @@ func New(info gpu.DeviceInfo, g discover.GPU, tool smi.Tool) Device {
 
 func (d Device) Info() gpu.DeviceInfo { return d.info }
 
-func (d Device) Health(ctx context.Context) error { return d.smi.Health(ctx, d.info.UUID, d.info.UUID) }
+func (d Device) Health(ctx context.Context) error { return d.smi.Health(ctx, d.info) }
 
 func (d Device) Reset(context.Context) error {
 	return fmt.Errorf("reset %s (10de:%04x): no reset support for this model yet: %w", d.info.Name, d.pciDevice, errors.ErrUnsupported)

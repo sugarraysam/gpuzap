@@ -29,6 +29,6 @@ func New(info gpu.DeviceInfo, tool smi.Tool) Device {
 
 func (d Device) Info() gpu.DeviceInfo { return d.info }
 
-func (d Device) Health(ctx context.Context) error { return d.smi.Health(ctx, d.info.UUID, d.info.UUID) }
+func (d Device) Health(ctx context.Context) error { return d.smi.Health(ctx, d.info) }
 
-func (d Device) Reset(ctx context.Context) error { return d.smi.Reset(ctx, d.info.UUID) }
+func (d Device) Reset(ctx context.Context) error { return d.smi.Reset(ctx, d.info) }
