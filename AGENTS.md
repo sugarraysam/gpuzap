@@ -50,7 +50,9 @@ make generate          # rebuild the eBPF objects after editing a *.bpf.c
 
 ## Git
 
-`main` takes direct pushes from the owner, with no review required. Larger work goes
-through stacked PRs (`gh stack`). Commits are signed; subjects follow
+Every change lands on `main` through a PR, the owner's included: the ruleset
+rejects direct pushes and has no bypass. A PR merges (squash or rebase) once
+`ci ok` and `api ok` pass; no review is required. Several related PRs go
+through a stack (`gh stack`). Commits are signed; subjects follow
 `<type>(gpuzap) <summary>` with `type` one of `feat fix docs refactor test chore
 perf build ci`.
