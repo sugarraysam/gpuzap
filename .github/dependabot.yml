@@ -13,7 +13,7 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
     commit-message:
-      prefix: build(gpuzap)
+      prefix: build(gpuzap) deps
 
   - package-ecosystem: github-actions
     directory: /
@@ -26,4 +26,4 @@ updates:
       actions:
         patterns: ["*"]
     commit-message:
-      prefix: ci(gpuzap)
+      prefix: ci(gpuzap) actions
