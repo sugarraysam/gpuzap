@@ -496,3 +496,79 @@ func TestResetRunsExemptFromTheCordon(t *testing.T) {
 	require.Equal(t, []bool{true, true}, seen, "reset and health check run exempt")
 	require.False(t, host.exempt, "the exemption is released")
 }
+
+// interrupted is a host that cancels the run when it reaches a step, the way
+// SIGINT does.
+type interrupted struct {
+	fakenvidia.Host
+	at     string
+	cancel context.CancelFunc
+}
+
+func (h interrupted) StopUnit(ctx context.Context, name string) error {
+	err := h.Host.StopUnit(ctx, name)
+	if h.at == "stop" {
+		h.cancel()
+	}
+	return err
+}
+
+func (h interrupted) Devices(ctx context.Context) ([]gpu.Device, error) {
+	all, err := h.Host.Devices(ctx)
+	for i, d := range all {
+		all[i] = interruptedDevice{Device: d, h: h}
+	}
+	return all, err
+}
+
+type interruptedDevice struct {
+	gpu.Device
+	h interrupted
+}
+
+func (d interruptedDevice) Reset(ctx context.Context) error {
+	if d.h.at == "reset" {
+		d.h.cancel()
+	}
+	return d.Device.Reset(ctx)
+}
+
+func TestResetInterrupted(t *testing.T) {
+	tests := []struct {
+		name         string
+		at           string
+		wantErr      error
+		wantResets   []int
+		wantCordoned []string
+	}{
+		{
+			name:       "while draining: nothing is reset, the cordon goes and dcgm runs again",
+			at:         "stop",
+			wantErr:    context.Canceled,
+			wantResets: []int{0, 0, 0, 0, 0, 0, 0, 0},
+		},
+		{
+			name:       "while resetting: the reset runs to the end and the GPU is uncordoned",
+			at:         "reset",
+			wantResets: []int{0, 0, 0, 1, 0, 0, 0, 0},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEmulator(t, "h100")
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			e.view = interrupted{Host: e.host, at: tt.at, cancel: cancel}
+
+			err := e.helper().Reset(ctx, e.gpus("gpu3"), false)
+			if tt.wantErr != nil {
+				require.ErrorIs(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantResets, e.resets())
+			require.ElementsMatch(t, tt.wantCordoned, e.cordoned())
+			require.True(t, e.dcgmActive(), "dcgm runs again")
+		})
+	}
+}

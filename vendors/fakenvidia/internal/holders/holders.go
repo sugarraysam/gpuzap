@@ -14,7 +14,10 @@ type Finder struct {
 	Store machine.Store
 }
 
-func (f Finder) Holders(_ context.Context, files []gpu.DeviceFile) (holders []gpu.Holder, err error) {
+func (f Finder) Holders(ctx context.Context, files []gpu.DeviceFile) (holders []gpu.Holder, err error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	err = f.Store.View(func(s *machine.State) error {
 		for _, p := range s.Processes {
 			for _, file := range files {

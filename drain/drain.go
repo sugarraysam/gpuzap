@@ -183,7 +183,7 @@ func (h Helper) leased(ctx context.Context, devices []gpu.Device) (ours []gpu.De
 		errs := []error{renewErr}
 		for _, d := range ours {
 			if keep {
-				errs = append(errs, h.Host.Cordon(ctx, d.Info().File, 0))
+				errs = append(errs, h.Host.Cordon(context.WithoutCancel(ctx), d.Info().File, 0))
 			}
 		}
 		return errors.Join(errs...)
@@ -333,9 +333,10 @@ func podName(p gpu.Pod) string {
 
 // Reset drains every device in the requested devices' reset groups, resets
 // each group, checks health and uncordons what this reset cordoned. A refusal
-// before the reset undoes the cordons; a failure after it leaves them, so
-// nothing lands on a GPU in an unknown state. Only a run that dies midway
-// lets its cordons lapse.
+// or a cancelled ctx before the reset undoes the cordons and restarts the
+// stopped units; once the reset starts it runs to the end whatever ctx does. A
+// failure after it leaves the cordons, so nothing lands on a GPU in an unknown
+// state. Only a run that dies midway lets its cordons lapse.
 func (h Helper) Reset(ctx context.Context, devices []gpu.Device, dryRun bool) error {
 	if dryRun {
 		return h.reset(ctx, devices, true)
@@ -369,6 +370,11 @@ func (h Helper) reset(ctx context.Context, devices []gpu.Device, dryRun bool) er
 	if err == nil {
 		err = h.evict(ctx, group, false)
 	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	// Past this point an interrupt neither strands the stopped units nor stops a reset midway.
+	ctx = context.WithoutCancel(ctx)
 	if err != nil {
 		return errors.Join(err, settle(false), h.uncordon(ctx, ours))
 	}
@@ -417,14 +423,19 @@ func (h Helper) waitReleased(ctx context.Context, devices []gpu.Device) error {
 	if poll == 0 {
 		poll = 500 * time.Millisecond
 	}
+	parent := ctx
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	var left []string
 	for {
 		holders, err := h.Host.Holders(ctx, files(devices))
+		if err != nil && ctx.Err() != nil && parent.Err() == nil && left != nil {
+			return fmt.Errorf("timed out after %s waiting for %s", timeout, strings.Join(left, "; "))
+		}
 		if err != nil {
 			return err
 		}
-		var left []string
+		left = nil
 		for _, holder := range holders {
 			if h.Classify(holder) != Keep {
 				left = append(left, describe(devices, holder))

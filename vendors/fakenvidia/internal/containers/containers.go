@@ -13,6 +13,9 @@ type Runtime struct {
 	Store machine.Store
 }
 
-func (r Runtime) StopContainer(_ context.Context, id string, _ time.Duration) error {
+func (r Runtime) StopContainer(ctx context.Context, id string, _ time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return r.Store.Update(func(s *machine.State) error { return s.StopContainer(id) })
 }

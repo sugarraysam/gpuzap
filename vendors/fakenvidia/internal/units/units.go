@@ -12,10 +12,16 @@ type Manager struct {
 	Store machine.Store
 }
 
-func (m Manager) StopUnit(_ context.Context, name string) error {
+func (m Manager) StopUnit(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return m.Store.Update(func(s *machine.State) error { return s.StopUnit(name) })
 }
 
-func (m Manager) StartUnit(_ context.Context, name string) error {
+func (m Manager) StartUnit(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return m.Store.Update(func(s *machine.State) error { return s.StartUnit(name) })
 }

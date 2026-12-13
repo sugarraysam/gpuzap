@@ -35,10 +35,16 @@ func (d Device) Info() gpu.DeviceInfo {
 	}
 }
 
-func (d Device) Health(context.Context) error {
+func (d Device) Health(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return d.store.View(func(s *machine.State) error { return s.Health(d.gpu.Index) })
 }
 
-func (d Device) Reset(context.Context) error {
+func (d Device) Reset(ctx context.Context) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return d.store.Update(func(s *machine.State) error { return s.Reset(d.gpu.Index) })
 }

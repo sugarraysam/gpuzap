@@ -14,14 +14,20 @@ type Cordoner struct {
 	Store machine.Store
 }
 
-func (c Cordoner) Cordon(_ context.Context, f gpu.DeviceFile, lease time.Duration) error {
+func (c Cordoner) Cordon(ctx context.Context, f gpu.DeviceFile, lease time.Duration) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return c.Store.Update(func(s *machine.State) error {
 		s.Cordon(f.Path, lease)
 		return nil
 	})
 }
 
-func (c Cordoner) Uncordon(_ context.Context, f gpu.DeviceFile) error {
+func (c Cordoner) Uncordon(ctx context.Context, f gpu.DeviceFile) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	return c.Store.Update(func(s *machine.State) error {
 		s.Uncordon(f.Path)
 		s.RestartCrashLooping()
@@ -29,7 +35,10 @@ func (c Cordoner) Uncordon(_ context.Context, f gpu.DeviceFile) error {
 	})
 }
 
-func (c Cordoner) Cordoned(_ context.Context, f gpu.DeviceFile) (ok bool, err error) {
+func (c Cordoner) Cordoned(ctx context.Context, f gpu.DeviceFile) (ok bool, err error) {
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
 	err = c.Store.View(func(s *machine.State) error {
 		ok = s.IsCordoned(f.Path)
 		return nil
