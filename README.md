@@ -96,6 +96,13 @@ A new vendor, in tree or out, is a `gpu.DeviceLister` plus a `gpu.HolderPolicy`
 handed to `linux.NewHost`; see [vendors/README.md](vendors/README.md). Replace
 any embedded field of `linux.Host` to swap one part, such as the cordon.
 
+## Testing
+
+Every reset either works or leaves the machine in a known, safe state.
+[TESTING.md](TESTING.md) covers how that is tested, from a chaos test on the
+emulator to a nightly run on real GPUs, and how to run the hardware suite on
+your own machine.
+
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE). The BPF C sources (`*.bpf.c`) are dual MIT/GPL-2.0, because

@@ -16,6 +16,8 @@ make ci                # check-tidy lint test build build-linux vuln actionlint
 make test-root         # eBPF and systemd tests, as root, on Linux
 make test-kernel       # linux/ tests as root in QEMU on 6.6 … stable (HVF on macOS, KVM on Linux)
 make test-kernel KERNELS=6.6
+make test-e2e          # the gpuzap binary end to end, on the emulator
+make test-hw           # the same suite as root on this machine's NVIDIA GPUs: it resets them
 make generate          # rebuild the eBPF objects after editing a *.bpf.c
 ```
 
@@ -42,6 +44,8 @@ make generate          # rebuild the eBPF objects after editing a *.bpf.c
 - The project is independent: no references to any company's internal
   systems, hosts or tooling, in code, docs, commits or PRs.
 - Tests are table-driven and use testify's `require`.
+- A new way a reset can go wrong gets a fault or an invariant in
+  `TestResetChaos`, or a case in `internal/e2e`; see [TESTING.md](TESTING.md).
 - Comments: none by default; one line when the code cannot carry the *why*.
 
 ## Git
