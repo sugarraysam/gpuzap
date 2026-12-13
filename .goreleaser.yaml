@@ -19,6 +19,34 @@ checksum:
   name_template: checksums.txt
   algorithm: sha256
 
+signs:
+  - cmd: cosign
+    artifacts: checksum
+    signature: "${artifact}.sigstore.json"
+    args: [sign-blob, "--bundle=${signature}", "${artifact}", --yes]
+
+sboms:
+  - artifacts: binary
+    documents: ["{{ .ProjectName }}_{{ .Os }}_{{ .Arch }}.sbom.json"]
+
+release:
+  prerelease: auto
+  name_template: gpuzap {{ .Tag }}
+  footer: |
+    ## Verify
+
+    Every file is built by [release.yml](https://github.com/sugarraysam/gpuzap/blob/{{ .Tag }}/.github/workflows/release.yml)
+    from the signed tag {{ .Tag }}, with build provenance and an SPDX SBOM per binary.
+
+    ```sh
+    gh attestation verify gpuzap_linux_amd64 --repo sugarraysam/gpuzap
+
+    cosign verify-blob checksums.txt --bundle checksums.txt.sigstore.json \
+      --certificate-identity https://github.com/sugarraysam/gpuzap/.github/workflows/release.yml@refs/tags/{{ .Tag }} \
+      --certificate-oidc-issuer https://token.actions.githubusercontent.com
+    sha256sum --ignore-missing -c checksums.txt
+    ```
+
 snapshot:
   version_template: "{{ incpatch .Version }}-dev+{{ .ShortCommit }}"
 
