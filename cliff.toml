@@ -1,0 +1,48 @@
+# git-cliff drafts CHANGELOG.md from commit subjects; see hack/release.sh.
+
+[changelog]
+header = """
+# Changelog
+
+Notable changes to gpuzap, newest first. Versions follow
+[Semantic Versioning](https://semver.org); before v1.0.0 a minor version may
+break the public API.
+"""
+body = """
+{% if version -%}
+## [{{ version | trim_start_matches(pat="v") }}] - {{ timestamp | date(format="%Y-%m-%d") }}
+{% else -%}
+## [Unreleased]
+{% endif -%}
+{% for group, commits in commits | group_by(attribute="group") %}
+### {{ group | striptags | trim }}
+{% for commit in commits %}
+- {% if commit.breaking %}**Breaking:** {% endif %}{% if commit.scope %}{{ commit.scope }}: {% endif %}{{ commit.message }}
+{%- endfor %}
+{% endfor -%}
+"""
+trim = false
+
+[git]
+conventional_commits = true
+filter_unconventional = true
+protect_breaking_commits = true
+tag_pattern = "v[0-9].*"
+sort_commits = "oldest"
+commit_preprocessors = [
+  { pattern = '^(\w+)(!?)\(gpuzap\)(!?) ([\w/.-]+): ', replace = '${1}(${4})${2}${3}: ' },
+  { pattern = '^(\w+)(!?)\(gpuzap\)(!?):? ', replace = '${1}${2}${3}: ' },
+  { pattern = '\(#(\d+)\)', replace = '([#${1}](https://github.com/sugarraysam/gpuzap/pull/${1}))' },
+]
+commit_parsers = [
+  { message = "^feat", group = "<!-- 0 -->Added" },
+  { message = "^fix", group = "<!-- 1 -->Fixed" },
+  { message = "^perf", group = "<!-- 2 -->Performance" },
+  { body = ".*BREAKING CHANGE", group = "<!-- 3 -->Changed" },
+  { message = ".*", skip = true },
+]
+
+[bump]
+features_always_bump_minor = true
+breaking_always_bump_major = false
+initial_tag = "v0.1.0"

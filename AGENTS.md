@@ -23,6 +23,17 @@ make test-kernel KERNELS=6.6
 make generate          # rebuild the eBPF objects after editing a *.bpf.c
 ```
 
+## Releasing
+
+A release is a signed `v*` tag on `main` whose section is in `CHANGELOG.md`.
+git-cliff drafts that section from the `feat`, `fix` and `perf` subjects
+(`make changelog` previews it); a maintainer edits it in the release PR.
+
+```bash
+make release-pr VERSION=v0.1.0-alpha   # or patch, minor, major, auto
+make tag VERSION=v0.1.0-alpha          # after that PR merges: git tag -s, push
+```
+
 ## Rules
 
 - gpuzap executes; it holds no policy. Whether and when to reset (Xid
