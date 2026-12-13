@@ -4,6 +4,7 @@ BIN     := bin/gpuzap
 HOST_GOOS := $(shell $(GO) env GOOS)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
+GORELEASER := $(GO) run github.com/goreleaser/goreleaser/v2@v2.20.6
 
 .DEFAULT_GOAL := help
 
@@ -20,6 +21,10 @@ build-linux: ## Cross-build static linux/amd64 and linux/arm64 binaries into dis
 	for arch in amd64 arm64; do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o dist/gpuzap-linux-$$arch ./cmd/gpuzap || exit 1; \
 	done
+
+.PHONY: snapshot
+snapshot: ## Build the release binaries and checksums.txt into dist/, unsigned and unpublished
+	$(GORELEASER) release --snapshot --clean --skip=sign,sbom
 
 .PHONY: test
 test: ## Run unit tests with the race detector
