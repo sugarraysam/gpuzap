@@ -65,6 +65,7 @@ func newDrain(o *options) *cobra.Command {
 				if err := pods.apply(&h); err != nil {
 					return err
 				}
+				defer timeRun(&h).print(cmd.OutOrStdout())
 				return h.Drain(cmd.Context(), gpus, dryRun)
 			})
 		},
@@ -89,6 +90,7 @@ func newReset(o *options) *cobra.Command {
 				if err := pods.apply(&h); err != nil {
 					return err
 				}
+				defer timeRun(&h).print(cmd.OutOrStdout())
 				return h.Reset(cmd.Context(), gpus, dryRun)
 			})
 		},
