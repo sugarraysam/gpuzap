@@ -18,6 +18,17 @@ import (
 	"github.com/sugarraysam/gpuzap/gpu"
 )
 
+// cleanupTimeout bounds how long an interrupted run spends putting the host back.
+const cleanupTimeout = time.Minute
+
+// restore runs fn under a context that outlives ctx, so a run interrupted by
+// a signal still settles its cordons and restarts the units it stopped.
+func restore(ctx context.Context, fn func(context.Context) error) error {
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
+	defer cancel()
+	return fn(ctx)
+}
+
 // DefaultLease is how long the cordons a Drain or Reset takes outlive a run
 // that dies before it finishes.
 const DefaultLease = 15 * time.Second
@@ -183,7 +194,7 @@ func (h Helper) cordon(ctx context.Context, devices []gpu.Device, lease time.Dur
 // leased cordons the devices with a lease it renews until settle, so the
 // cordons lapse if this process dies. settle(true) makes them permanent;
 // settle(false) leaves them for the caller to uncordon.
-func (h Helper) leased(ctx context.Context, devices []gpu.Device) (ours []gpu.Device, settle func(keep bool) error, err error) {
+func (h Helper) leased(ctx context.Context, devices []gpu.Device) (ours []gpu.Device, settle func(ctx context.Context, keep bool) error, err error) {
 	lease := cmp.Or(h.Lease, DefaultLease)
 	ours, err = h.cordon(ctx, devices, lease)
 	renewCtx, stop := context.WithCancel(ctx)
@@ -207,7 +218,7 @@ func (h Helper) leased(ctx context.Context, devices []gpu.Device) (ours []gpu.De
 			}
 		}
 	})
-	settle = func(keep bool) error {
+	settle = func(ctx context.Context, keep bool) error {
 		stop()
 		wg.Wait()
 		errs := []error{renewErr}
@@ -259,7 +270,7 @@ func (h Helper) Drain(ctx context.Context, devices []gpu.Device, dryRun bool) er
 		if err == nil {
 			err = h.evict(ctx, devices, false)
 		}
-		return errors.Join(err, settle(true))
+		return errors.Join(err, restore(ctx, func(ctx context.Context) error { return settle(ctx, true) }))
 	})
 }
 
@@ -399,13 +410,16 @@ func (h Helper) reset(ctx context.Context, devices []gpu.Device, dryRun bool) er
 	if err == nil {
 		err = h.evict(ctx, group, false)
 	}
+	reopen := func(ctx context.Context) error { return errors.Join(settle(ctx, false), h.uncordon(ctx, ours)) }
 	if err != nil {
-		return errors.Join(err, settle(false), h.uncordon(ctx, ours))
+		return errors.Join(err, restore(ctx, reopen))
 	}
 	if err := h.resetAndCheck(ctx, group); err != nil {
-		return errors.Join(fmt.Errorf("%w (left cordoned)", err), settle(true), h.startUnits(ctx))
+		return errors.Join(fmt.Errorf("%w (left cordoned)", err), restore(ctx, func(ctx context.Context) error {
+			return errors.Join(settle(ctx, true), h.startUnits(ctx))
+		}))
 	}
-	if err := errors.Join(settle(false), h.uncordon(ctx, ours)); err != nil {
+	if err := restore(ctx, reopen); err != nil {
 		return err
 	}
 	h.printf("%s reset\n", names(group))
@@ -447,10 +461,10 @@ func (h Helper) waitReleased(ctx context.Context, devices []gpu.Device) error {
 	if poll == 0 {
 		poll = 500 * time.Millisecond
 	}
-	ctx, cancel := context.WithTimeout(ctx, timeout)
+	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
-		holders, err := h.Host.Holders(ctx, files(devices))
+		holders, err := h.Host.Holders(wait, files(devices))
 		if err != nil {
 			return err
 		}
@@ -464,7 +478,10 @@ func (h Helper) waitReleased(ctx context.Context, devices []gpu.Device) error {
 			return nil
 		}
 		select {
-		case <-ctx.Done():
+		case <-wait.Done():
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("interrupted waiting for %s: %w", strings.Join(left, "; "), err)
+			}
 			return fmt.Errorf("timed out after %s waiting for %s", timeout, strings.Join(left, "; "))
 		case <-time.After(poll):
 		}
