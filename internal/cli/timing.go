@@ -19,7 +19,7 @@ type timings struct {
 
 func timeRun(h *drain.Helper) *timings {
 	t := &timings{start: time.Now()}
-	h.OnPhase = func(ctx context.Context, p drain.Phase, _ []gpu.Device) (context.Context, func(error)) {
+	h.Observer = drain.PhaseFunc(func(ctx context.Context, p drain.Phase, _ []gpu.Device) (context.Context, func(error)) {
 		start := time.Now()
 		return ctx, func(err error) {
 			s := string(p) + " " + time.Since(start).Round(time.Millisecond).String()
@@ -28,7 +28,7 @@ func timeRun(h *drain.Helper) *timings {
 			}
 			t.phases = append(t.phases, s)
 		}
-	}
+	})
 	return t
 }
 

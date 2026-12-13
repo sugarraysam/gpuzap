@@ -49,10 +49,23 @@ type Helper struct {
 	// LockTimeout bounds how long a run waits for another to release the host
 	// lock. Zero waits until ctx is done.
 	LockTimeout time.Duration
-	// OnPhase, when set, is called as each phase of a run starts, and the
-	// func it returns when the phase ends, with its error. The phase runs
-	// under the context it returns, so a tracer can open a span per phase.
-	OnPhase func(ctx context.Context, phase Phase, devices []gpu.Device) (context.Context, func(error))
+	// Observer, when set, sees each phase of a run start and end.
+	Observer PhaseObserver
+}
+
+// PhaseObserver times or traces the phases of a run.
+type PhaseObserver interface {
+	// StartPhase is called as a phase starts, and the func it returns when
+	// the phase ends, with its error. The phase runs under the context it
+	// returns, so a tracer can open a span per phase.
+	StartPhase(ctx context.Context, phase Phase, devices []gpu.Device) (context.Context, func(error))
+}
+
+// PhaseFunc is a PhaseObserver from a function.
+type PhaseFunc func(ctx context.Context, phase Phase, devices []gpu.Device) (context.Context, func(error))
+
+func (f PhaseFunc) StartPhase(ctx context.Context, phase Phase, devices []gpu.Device) (context.Context, func(error)) {
+	return f(ctx, phase, devices)
 }
 
 // Phase is one step of a run. A reset takes them all, in this order.
@@ -68,10 +81,10 @@ const (
 )
 
 func (h Helper) phase(ctx context.Context, p Phase, devices []gpu.Device, run func(context.Context) error) error {
-	if h.OnPhase == nil {
+	if h.Observer == nil {
 		return run(ctx)
 	}
-	ctx, end := h.OnPhase(ctx, p, devices)
+	ctx, end := h.Observer.StartPhase(ctx, p, devices)
 	err := run(ctx)
 	end(err)
 	return err

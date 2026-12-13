@@ -656,7 +656,7 @@ func TestInterrupted(t *testing.T) {
 	}
 }
 
-func TestOnPhase(t *testing.T) {
+func TestObserver(t *testing.T) {
 	type op func(h drain.Helper, ctx context.Context, gpus []gpu.Device) error
 	tests := []struct {
 		name     string
@@ -699,7 +699,7 @@ func TestOnPhase(t *testing.T) {
 			}
 			h := e.helper()
 			var got []string
-			h.OnPhase = func(ctx context.Context, p drain.Phase, devices []gpu.Device) (context.Context, func(error)) {
+			h.Observer = drain.PhaseFunc(func(ctx context.Context, p drain.Phase, devices []gpu.Device) (context.Context, func(error)) {
 				words := []string{string(p)}
 				for _, d := range devices {
 					words = append(words, d.Info().Name)
@@ -711,7 +711,7 @@ func TestOnPhase(t *testing.T) {
 					}
 					got = append(got, entry)
 				}
-			}
+			})
 			err := tt.op(h, t.Context(), e.gpus("gpu3"))
 			require.Equal(t, tt.workload, err != nil, "%v", err)
 			require.Equal(t, tt.want, got)
