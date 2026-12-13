@@ -1,0 +1,38 @@
+name: apt-install
+description: Install Ubuntu packages on a GitHub-hosted runner, retrying network failures.
+
+inputs:
+  packages:
+    description: Space-separated package names.
+    required: true
+  attempts:
+    description: How many times to try before failing.
+    default: "4"
+
+runs:
+  using: composite
+  steps:
+    - name: Install ${{ inputs.packages }}
+      shell: bash
+      env:
+        PACKAGES: ${{ inputs.packages }}
+        ATTEMPTS: ${{ inputs.attempts }}
+      run: |
+        set -euo pipefail
+        # The runner image ships third-party repos we never install from, and
+        # apt-get update fails whenever one of them does (e.g. a 403 from
+        # packages.microsoft.com), so keep only the Ubuntu archive.
+        sudo mkdir -p /etc/apt/sources.list.d.disabled
+        for f in $(grep -L -e ubuntu.com -e apt-mirrors.txt /etc/apt/sources.list.d/* 2>/dev/null || true); do
+          sudo mv "$f" /etc/apt/sources.list.d.disabled/
+        done
+        apt=(sudo apt-get -q -o Acquire::Retries=3 -o DPkg::Lock::Timeout=120)
+        for i in $(seq "$ATTEMPTS"); do
+          if "${apt[@]}" update && "${apt[@]}" install -y --no-install-recommends $PACKAGES; then
+            exit 0
+          fi
+          echo "::warning::apt attempt $i of $ATTEMPTS failed"
+          sleep $((i * 10))
+        done
+        echo "::error::could not install $PACKAGES after $ATTEMPTS attempts"
+        exit 1
