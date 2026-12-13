@@ -164,6 +164,17 @@ func (h Host) ResetCount(d gpu.Device) (n int, err error) {
 	return n, err
 }
 
+// Leased is true while the device's cordon lapses unless someone renews it.
+func (h Host) Leased(d gpu.Device) (leased bool, err error) {
+	err = h.store.View(func(s *machine.State) error {
+		leased = s.IsCordoned(d.Info().File.Path) && slices.ContainsFunc(s.Cordons, func(c machine.Cordon) bool {
+			return c.Path == d.Info().File.Path && !c.Lapses.IsZero()
+		})
+		return nil
+	})
+	return leased, err
+}
+
 func (h Host) UnitActive(name string) (active bool, err error) {
 	err = h.store.View(func(s *machine.State) error {
 		active = s.UnitActive(name)
