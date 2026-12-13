@@ -24,6 +24,7 @@ import (
 type options struct {
 	vendor        string
 	emulatorState string
+	lockTimeout   time.Duration
 }
 
 func New(version string) *cobra.Command {
@@ -39,6 +40,8 @@ func New(version string) *cobra.Command {
 		"GPU vendor: auto (the loaded driver's), nvidia, amd or fakenvidia ($GPUZAP_VENDOR)")
 	root.PersistentFlags().StringVar(&o.emulatorState, "emulator-state", cmp.Or(os.Getenv("GPUZAP_EMULATOR_STATE"), defaultStatePath()),
 		"state file of the fakenvidia emulator ($GPUZAP_EMULATOR_STATE)")
+	root.PersistentFlags().DurationVar(&o.lockTimeout, "lock-timeout", 0,
+		"how long cordon, uncordon, drain and reset wait for another gpuzap run to finish; 0 waits forever")
 	root.AddCommand(
 		newGet(o),
 		newCordon(o), newUncordon(o), newDrain(o), newReset(o),
@@ -91,7 +94,7 @@ func detectVendor(root fs.FS) (string, error) {
 
 func (o *options) helper(cmd *cobra.Command, timeout time.Duration) (drain.Helper, error) {
 	host, err := o.host()
-	return drain.Helper{Host: host, Out: cmd.OutOrStdout(), Timeout: timeout}, err
+	return drain.Helper{Host: host, Out: cmd.OutOrStdout(), Timeout: timeout, LockTimeout: o.lockTimeout}, err
 }
 
 func (o *options) selectGPUs(ctx context.Context, host gpu.Host, args []string) ([]gpu.Device, error) {

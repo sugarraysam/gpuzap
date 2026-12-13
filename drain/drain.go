@@ -35,6 +35,9 @@ type Helper struct {
 	Pods PodPolicy
 	// GracePeriod overrides each pod's terminationGracePeriodSeconds when above zero.
 	GracePeriod time.Duration
+	// LockTimeout bounds how long a run waits for another to release the host
+	// lock. Zero waits until ctx is done.
+	LockTimeout time.Duration
 }
 
 // DefaultGracePeriod is Kubernetes' default terminationGracePeriodSeconds.
@@ -113,11 +116,38 @@ func (e *BlockedError) Error() string {
 // Cordon, Uncordon, Drain and Reset each hold the host lock while they run,
 // so a second run waits for the first.
 func (h Helper) locked(ctx context.Context, op func() error) error {
-	unlock, err := h.Host.Lock(ctx)
+	unlock, err := h.lock(ctx)
 	if err != nil {
 		return err
 	}
 	return errors.Join(op(), unlock())
+}
+
+var lockNotice = time.Second
+
+func (h Helper) lock(ctx context.Context) (func() error, error) {
+	if h.LockTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, h.LockTimeout)
+		defer cancel()
+	}
+	type locked struct {
+		unlock func() error
+		err    error
+	}
+	got := make(chan locked, 1)
+	go func() {
+		unlock, err := h.Host.Lock(ctx)
+		got <- locked{unlock, err}
+	}()
+	select {
+	case l := <-got:
+		return l.unlock, l.err
+	case <-time.After(lockNotice):
+		h.printf("waiting for another gpuzap run to release the host lock\n")
+	}
+	l := <-got
+	return l.unlock, l.err
 }
 
 // Cordon cordons the devices until Uncordon.
