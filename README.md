@@ -1,5 +1,8 @@
 # gpuzap
 
+[![ci](https://github.com/sugarraysam/gpuzap/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sugarraysam/gpuzap/actions/workflows/ci.yml?query=branch%3Amain)
+[![Go Reference](https://pkg.go.dev/badge/github.com/sugarraysam/gpuzap.svg)](https://pkg.go.dev/github.com/sugarraysam/gpuzap)
+
 Cordon, drain and reset GPUs on a Linux host, the way `kubectl` cordons and
 drains nodes.
 

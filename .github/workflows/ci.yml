@@ -85,3 +85,17 @@ jobs:
           sudo apt-get install -y -q --no-install-recommends qemu-system-x86 cpio
           sudo chmod 0666 /dev/kvm
       - run: make test-kernel KERNELS=${{ matrix.kernel }}
+
+  ok:
+    name: ci ok
+    if: always()
+    needs: [ci, generate, test-root, test-kernel]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Fail unless every job succeeded
+        env:
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "$RESULTS"
+          for r in $RESULTS; do [ "$r" = success ] || exit 1; done
