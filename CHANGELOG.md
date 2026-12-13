@@ -4,6 +4,17 @@ Notable changes to gpuzap, newest first. Versions follow
 [Semantic Versioning](https://semver.org); before v1.0.0 a minor version may
 break the public API.
 
+## [0.1.0-alpha.1] - 2026-12-13
+
+### Added
+
+- drain: time each phase of a run; the CLI prints them ([#54](https://github.com/sugarraysam/gpuzap/pull/54))
+
+### Fixed
+
+- vendors/nvidia: skip excluded GPUs, reset by PCI address while the UUID is unknown ([#52](https://github.com/sugarraysam/gpuzap/pull/52))
+- restore the host when a drain or reset is interrupted ([#53](https://github.com/sugarraysam/gpuzap/pull/53))
+
 ## [0.1.0-alpha] - 2026-12-13
 
 The first prerelease. gpuzap cordons, drains and resets one GPU on a
