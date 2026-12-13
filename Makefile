@@ -26,6 +26,20 @@ build-linux: ## Cross-build static linux/amd64 and linux/arm64 binaries into dis
 snapshot: ## Build the release binaries and checksums.txt into dist/, unsigned and unpublished
 	$(GORELEASER) release --snapshot --clean --skip=sign,sbom
 
+export CLIFF_IMAGE := orhunp/git-cliff:2.14.2@sha256:1e696a381a1b0366bb6ccbb6bd4e50e73473fda88eab3a757b95e0d0d66c9531
+
+.PHONY: changelog
+changelog: ## Print the CHANGELOG.md section the next release would add (needs docker)
+	sh hack/release.sh preview auto
+
+.PHONY: release-pr
+release-pr: ## Open the PR that adds VERSION (vX.Y.Z[-pre], patch, minor, major or auto) to CHANGELOG.md
+	sh hack/release.sh pr $(VERSION)
+
+.PHONY: tag
+tag: ## Sign and push tag VERSION on origin/main, once its release PR is merged; CI publishes it
+	sh hack/release.sh tag $(VERSION)
+
 .PHONY: test
 test: ## Run unit tests with the race detector
 	$(GO) test -race -shuffle=on -count=1 ./...
