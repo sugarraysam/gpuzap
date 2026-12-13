@@ -49,6 +49,45 @@ type Helper struct {
 	// LockTimeout bounds how long a run waits for another to release the host
 	// lock. Zero waits until ctx is done.
 	LockTimeout time.Duration
+	// Observer, when set, sees each phase of a run start and end.
+	Observer PhaseObserver
+}
+
+// PhaseObserver times or traces the phases of a run.
+type PhaseObserver interface {
+	// StartPhase is called as a phase starts, and the func it returns when
+	// the phase ends, with its error. The phase runs under the context it
+	// returns, so a tracer can open a span per phase.
+	StartPhase(ctx context.Context, phase Phase, devices []gpu.Device) (context.Context, func(error))
+}
+
+// PhaseFunc is a PhaseObserver from a function.
+type PhaseFunc func(ctx context.Context, phase Phase, devices []gpu.Device) (context.Context, func(error))
+
+func (f PhaseFunc) StartPhase(ctx context.Context, phase Phase, devices []gpu.Device) (context.Context, func(error)) {
+	return f(ctx, phase, devices)
+}
+
+// Phase is one step of a run. A reset takes them all, in this order.
+type Phase string
+
+const (
+	PhaseLock     Phase = "lock"
+	PhaseCordon   Phase = "cordon"
+	PhaseDrain    Phase = "drain"
+	PhaseReset    Phase = "reset"
+	PhaseHealth   Phase = "health"
+	PhaseUncordon Phase = "uncordon"
+)
+
+func (h Helper) phase(ctx context.Context, p Phase, devices []gpu.Device, run func(context.Context) error) error {
+	if h.Observer == nil {
+		return run(ctx)
+	}
+	ctx, end := h.Observer.StartPhase(ctx, p, devices)
+	err := run(ctx)
+	end(err)
+	return err
 }
 
 // DefaultGracePeriod is Kubernetes' default terminationGracePeriodSeconds.
@@ -127,7 +166,11 @@ func (e *BlockedError) Error() string {
 // Cordon, Uncordon, Drain and Reset each hold the host lock while they run,
 // so a second run waits for the first.
 func (h Helper) locked(ctx context.Context, op func() error) error {
-	unlock, err := h.lock(ctx)
+	var unlock func() error
+	err := h.phase(ctx, PhaseLock, nil, func(ctx context.Context) (err error) {
+		unlock, err = h.lock(ctx)
+		return err
+	})
 	if err != nil {
 		return err
 	}
@@ -170,25 +213,27 @@ func (h Helper) Cordon(ctx context.Context, devices []gpu.Device) error {
 }
 
 // cordon cordons the devices that are not cordoned yet and returns them.
-func (h Helper) cordon(ctx context.Context, devices []gpu.Device, lease time.Duration) ([]gpu.Device, error) {
-	var ours []gpu.Device
-	for _, d := range devices {
-		info := d.Info()
-		cordoned, err := h.Host.Cordoned(ctx, info.File)
-		if err != nil {
-			return ours, err
+func (h Helper) cordon(ctx context.Context, devices []gpu.Device, lease time.Duration) (ours []gpu.Device, err error) {
+	err = h.phase(ctx, PhaseCordon, devices, func(ctx context.Context) error {
+		for _, d := range devices {
+			info := d.Info()
+			cordoned, err := h.Host.Cordoned(ctx, info.File)
+			if err != nil {
+				return err
+			}
+			if cordoned {
+				h.printf("%s already cordoned\n", info.Name)
+				continue
+			}
+			if err := h.Host.Cordon(ctx, info.File, lease); err != nil {
+				return fmt.Errorf("cordon %s: %w", info.Name, err)
+			}
+			ours = append(ours, d)
+			h.printf("%s cordoned\n", info.Name)
 		}
-		if cordoned {
-			h.printf("%s already cordoned\n", info.Name)
-			continue
-		}
-		if err := h.Host.Cordon(ctx, info.File, lease); err != nil {
-			return ours, fmt.Errorf("cordon %s: %w", info.Name, err)
-		}
-		ours = append(ours, d)
-		h.printf("%s cordoned\n", info.Name)
-	}
-	return ours, nil
+		return nil
+	})
+	return ours, err
 }
 
 // leased cordons the devices with a lease it renews until settle, so the
@@ -238,14 +283,16 @@ func (h Helper) Uncordon(ctx context.Context, devices []gpu.Device) error {
 }
 
 func (h Helper) uncordon(ctx context.Context, devices []gpu.Device) error {
-	for _, d := range devices {
-		info := d.Info()
-		if err := h.Host.Uncordon(ctx, info.File); err != nil {
-			return fmt.Errorf("uncordon %s: %w", info.Name, err)
+	return h.phase(ctx, PhaseUncordon, devices, func(ctx context.Context) error {
+		for _, d := range devices {
+			info := d.Info()
+			if err := h.Host.Uncordon(ctx, info.File); err != nil {
+				return fmt.Errorf("uncordon %s: %w", info.Name, err)
+			}
+			h.printf("%s uncordoned\n", info.Name)
 		}
-		h.printf("%s uncordoned\n", info.Name)
-	}
-	return h.startUnits(ctx)
+		return h.startUnits(ctx)
+	})
 }
 
 // startUnits restarts what a drain evicted. The units skip cordoned devices.
@@ -268,10 +315,14 @@ func (h Helper) Drain(ctx context.Context, devices []gpu.Device, dryRun bool) er
 	return h.locked(ctx, func() error {
 		_, settle, err := h.leased(ctx, devices)
 		if err == nil {
-			err = h.evict(ctx, devices, false)
+			err = h.drain(ctx, devices)
 		}
 		return errors.Join(err, restore(ctx, func(ctx context.Context) error { return settle(ctx, true) }))
 	})
+}
+
+func (h Helper) drain(ctx context.Context, devices []gpu.Device) error {
+	return h.phase(ctx, PhaseDrain, devices, func(ctx context.Context) error { return h.evict(ctx, devices, false) })
 }
 
 // evict stops workloads before units, so monitoring daemons stop last.
@@ -408,7 +459,7 @@ func (h Helper) reset(ctx context.Context, devices []gpu.Device, dryRun bool) er
 
 	ours, settle, err := h.leased(ctx, group)
 	if err == nil {
-		err = h.evict(ctx, group, false)
+		err = h.drain(ctx, group)
 	}
 	reopen := func(ctx context.Context) error { return errors.Join(settle(ctx, false), h.uncordon(ctx, ours)) }
 	if err != nil {
@@ -434,23 +485,31 @@ func (h Helper) resetAndCheck(ctx context.Context, group []gpu.Device) (err erro
 		return fmt.Errorf("exempt gpuzap from the cordon: %w", err)
 	}
 	defer func() { err = errors.Join(err, release()) }()
-	reset := map[string]bool{}
-	for _, d := range group {
-		info := d.Info()
-		if reset[info.ResetGroup] {
-			continue
+	err = h.phase(ctx, PhaseReset, group, func(ctx context.Context) error {
+		reset := map[string]bool{}
+		for _, d := range group {
+			info := d.Info()
+			if reset[info.ResetGroup] {
+				continue
+			}
+			reset[info.ResetGroup] = true
+			if err := d.Reset(ctx); err != nil {
+				return fmt.Errorf("reset %s: %w", info.Name, err)
+			}
 		}
-		reset[info.ResetGroup] = true
-		if err := d.Reset(ctx); err != nil {
-			return fmt.Errorf("reset %s: %w", info.Name, err)
-		}
+		return nil
+	})
+	if err != nil {
+		return err
 	}
-	for _, d := range group {
-		if err := d.Health(ctx); err != nil {
-			return fmt.Errorf("%s unhealthy after reset: %w", d.Info().Name, err)
+	return h.phase(ctx, PhaseHealth, group, func(ctx context.Context) error {
+		for _, d := range group {
+			if err := d.Health(ctx); err != nil {
+				return fmt.Errorf("%s unhealthy after reset: %w", d.Info().Name, err)
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 func (h Helper) waitReleased(ctx context.Context, devices []gpu.Device) error {

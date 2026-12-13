@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -651,6 +652,69 @@ func TestInterrupted(t *testing.T) {
 			time.Sleep(2 * h.Lease)
 			require.Equal(t, tt.wantCordoned, e.cordoned(), "a cordon left behind is permanent, not leased")
 			require.Equal(t, tt.wantDCGM, e.dcgmActive())
+		})
+	}
+}
+
+func TestObserver(t *testing.T) {
+	type op func(h drain.Helper, ctx context.Context, gpus []gpu.Device) error
+	tests := []struct {
+		name     string
+		workload bool
+		op       op
+		want     []string
+	}{
+		{
+			name: "reset",
+			op:   func(h drain.Helper, ctx context.Context, g []gpu.Device) error { return h.Reset(ctx, g, false) },
+			want: []string{"lock", "cordon gpu3", "drain gpu3", "reset gpu3", "health gpu3", "uncordon gpu3"},
+		},
+		{
+			name:     "a reset a workload refuses",
+			workload: true,
+			op:       func(h drain.Helper, ctx context.Context, g []gpu.Device) error { return h.Reset(ctx, g, false) },
+			want:     []string{"lock", "cordon gpu3", "drain gpu3 failed", "uncordon gpu3"},
+		},
+		{
+			name: "drain",
+			op:   func(h drain.Helper, ctx context.Context, g []gpu.Device) error { return h.Drain(ctx, g, false) },
+			want: []string{"lock", "cordon gpu3", "drain gpu3"},
+		},
+		{
+			name: "a dry run takes no phase",
+			op:   func(h drain.Helper, ctx context.Context, g []gpu.Device) error { return h.Reset(ctx, g, true) },
+		},
+		{
+			name: "uncordon",
+			op:   func(h drain.Helper, ctx context.Context, g []gpu.Device) error { return h.Uncordon(ctx, g) },
+			want: []string{"lock", "uncordon gpu3"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			e := newEmulator(t, "h100")
+			if tt.workload {
+				e.workload("gpu3")
+			}
+			h := e.helper()
+			var got []string
+			h.Observer = drain.PhaseFunc(func(ctx context.Context, p drain.Phase, devices []gpu.Device) (context.Context, func(error)) {
+				words := []string{string(p)}
+				for _, d := range devices {
+					words = append(words, d.Info().Name)
+				}
+				entry := strings.Join(words, " ")
+				return ctx, func(err error) {
+					if err != nil {
+						entry += " failed"
+					}
+					got = append(got, entry)
+				}
+			})
+			err := tt.op(h, t.Context(), e.gpus("gpu3"))
+			require.Equal(t, tt.workload, err != nil, "%v", err)
+			require.Equal(t, tt.want, got)
 		})
 	}
 }
