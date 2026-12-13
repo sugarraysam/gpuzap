@@ -13,9 +13,9 @@ import (
 	"github.com/sugarraysam/gpuzap/linux/holders"
 )
 
-// alias makes a node for /dev/zero (1:5) under another name, the way a
-// container's /dev holds its own copy of a GPU's node.
-func alias(t *testing.T) gpu.DeviceFile {
+// alias makes a node for a memory device, such as /dev/zero (1:5), under
+// another name, the way a container's /dev holds its own copy of a GPU's node.
+func alias(t *testing.T, minor uint32) gpu.DeviceFile {
 	t.Helper()
 	if os.Geteuid() != 0 {
 		t.Skip("needs root: run make test-kernel")
@@ -23,7 +23,7 @@ func alias(t *testing.T) gpu.DeviceFile {
 	dir := t.TempDir()
 	require.NoError(t, unix.Mount("tmpfs", dir, "tmpfs", 0, ""))
 	t.Cleanup(func() { _ = unix.Unmount(dir, unix.MNT_DETACH) })
-	f := gpu.DeviceFile{Path: filepath.Join(dir, "gpu-alias"), Major: 1, Minor: 5}
+	f := gpu.DeviceFile{Path: filepath.Join(dir, "gpu-alias"), Major: 1, Minor: minor}
 	require.NoError(t, unix.Mknod(f.Path, unix.S_IFCHR|0o600, int(unix.Mkdev(f.Major, f.Minor))))
 	return f
 }
@@ -47,7 +47,7 @@ func holdsItVia(t *testing.T, finder holders.Finder, f gpu.DeviceFile) bool {
 }
 
 func TestHoldersMatchDeviceNumberNotPath(t *testing.T) {
-	f := alias(t)
+	f := alias(t, 5)
 	require.False(t, holdsIt(t, f))
 
 	file, err := os.Open(f.Path)
@@ -57,11 +57,13 @@ func TestHoldersMatchDeviceNumberNotPath(t *testing.T) {
 	require.False(t, holdsIt(t, f))
 }
 
+// A GPU mapping stays backed by its device file. /dev/mem (1:1) is one too;
+// a private /dev/zero mapping is anonymous memory since Linux 7.4 (fe73aa910ea5).
 func TestHoldersFindMappingsWithoutFd(t *testing.T) {
-	f := alias(t)
+	f := alias(t, 1)
 	fd, err := unix.Open(f.Path, unix.O_RDONLY|unix.O_CLOEXEC, 0)
 	require.NoError(t, err)
-	mem, err := unix.Mmap(fd, 0, os.Getpagesize(), unix.PROT_READ, unix.MAP_PRIVATE)
+	mem, err := unix.Mmap(fd, 0, os.Getpagesize(), unix.PROT_READ, unix.MAP_SHARED)
 	require.NoError(t, err)
 	require.NoError(t, unix.Close(fd))
 
@@ -73,7 +75,7 @@ func TestHoldersFindMappingsWithoutFd(t *testing.T) {
 // A Finder from NewFinder keeps its iterators loaded across calls, and each
 // call sees only the devices it asked about.
 func TestCachedFinderAnswersEachCallAlone(t *testing.T) {
-	f := alias(t)
+	f := alias(t, 5)
 	finder := holders.NewFinder()
 	t.Cleanup(func() { require.NoError(t, finder.Close()) })
 	file, err := os.Open(f.Path)
