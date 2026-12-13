@@ -40,6 +40,10 @@ release-pr: ## Open the PR that adds VERSION (vX.Y.Z[-pre], patch, minor, major 
 tag: ## Sign and push tag VERSION on origin/main, once its release PR is merged; CI publishes it
 	sh hack/release.sh tag $(VERSION)
 
+.PHONY: release
+release: ## Publish the tagged HEAD as a signed GitHub release (CI: release.yml)
+	$(GORELEASER) release --clean --release-notes=$(RELEASE_NOTES)
+
 .PHONY: test
 test: ## Run unit tests with the race detector
 	$(GO) test -race -shuffle=on -count=1 ./...
