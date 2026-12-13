@@ -395,9 +395,10 @@ func TestResetRefusesAnUnknownResetGroup(t *testing.T) {
 func TestResetRenewsItsLease(t *testing.T) {
 	e := newEmulator(t, "h100")
 	var stillClosed bool
-	e.view = slowReset{Host: e.host, took: 200 * time.Millisecond, stillClosed: &stillClosed}
+	e.view = slowReset{Host: e.host, took: 600 * time.Millisecond, stillClosed: &stillClosed}
 	h := e.helper()
-	h.Lease = 30 * time.Millisecond
+	// Long enough that the emulator's fsync'd state writes never stall a renewal past it.
+	h.Lease = 300 * time.Millisecond
 
 	require.NoError(t, h.Reset(t.Context(), e.gpus("gpu3"), false))
 	require.True(t, stillClosed, "the cordon held through a reset longer than its lease")
