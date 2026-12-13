@@ -38,8 +38,9 @@ func TestTool(t *testing.T) {
 		{name: "another GPU answered", health: true, out: "GPU-other\n", wantErr: `answered "GPU-other"`},
 	}
 	for _, tt := range tests {
+		// Not parallel: a fork in one subtest inherits another's write fd to
+		// its script, and exec then fails with ETXTBSY (golang/go#22315).
 		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
 			tool, log := fakeSMI(t, tt.out, tt.code)
 			var err error
 			if tt.health {
