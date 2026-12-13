@@ -1,0 +1,29 @@
+version: 2
+
+updates:
+  - package-ecosystem: gomod
+    directories: [/, /tools]
+    schedule:
+      interval: cron
+      cronjob: "0 6 */2 * *"
+    cooldown:
+      default-days: 3
+    groups:
+      gomod:
+        patterns: ["*"]
+        update-types: [minor, patch]
+    commit-message:
+      prefix: build(gpuzap)
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: cron
+      cronjob: "0 6 */2 * *"
+    cooldown:
+      default-days: 3
+    groups:
+      actions:
+        patterns: ["*"]
+    commit-message:
+      prefix: ci(gpuzap)
