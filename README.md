@@ -57,9 +57,10 @@ gpuzap drain gpu3 && gpuzap reset gpu3 && gpuzap uncordon gpu3
 ```
 
 `all` stands for every GPU, and a GPU can be named by its name, UUID or PCI
-address. The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100,
-H200, H800 SXM); it is not yet proven on hardware. A model gpuzap does not know is listed,
-cordoned and drained, but never reset.
+address. The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper
+(H100, H200, H800 SXM) and HGX Blackwell (B200, B300); it is not yet proven
+on hardware. A model gpuzap does not know is listed, cordoned and drained,
+but never reset.
 
 ## Kubernetes pods
 
@@ -128,7 +129,7 @@ Every package outside `internal/` is public API and follows semver once tagged
 | [`linux/units`](linux/units) | `gpu.UnitManager`: systemd over D-Bus. |
 | [`linux/containers`](linux/containers) | A `Runtime` interface for the node's Kubernetes container runtime: which pod a holder's container belongs to, and `StopContainer`. Implemented for [containerd](linux/containers/containerd) and [CRI-O](linux/containers/crio) over CRI. |
 | [`linux/lock`](linux/lock) | `gpu.Locker`: an flock on `/run/gpuzap/lock`, so two runs never overlap. |
-| [`vendors/nvidia`](vendors/nvidia) | `New()` returns a `gpu.Host` that lists GPUs from the driver's procfs files and resets HGX Hopper with `nvidia-smi` ([assumptions](vendors/nvidia/ASSUMPTIONS.md)). |
+| [`vendors/nvidia`](vendors/nvidia) | `New()` returns a `gpu.Host` that lists GPUs from the driver's procfs files and resets HGX Hopper and Blackwell with `nvidia-smi` ([assumptions](vendors/nvidia/ASSUMPTIONS.md)). |
 | [`vendors/amd`](vendors/amd) | `New()` returns that vendor's `gpu.Host`; device discovery is not written yet. |
 
 A new vendor, in tree or out, is a `gpu.DeviceLister` plus a `gpu.HolderPolicy`
