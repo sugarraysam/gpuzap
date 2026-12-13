@@ -6,7 +6,8 @@ cordons and drains nodes. See [README.md](README.md) for the layout.
 ## Commands
 
 `make help` lists every target. CI runs `make ci`, `make check-generate`,
-`make test-root` and `make test-kernel` on each supported kernel.
+`make test-root` and `make test-kernel` on each supported kernel. The `ci ok`
+job passes only when every other job did; it is the one check to require.
 
 ```bash
 make fmt               # gofumpt + goimports
