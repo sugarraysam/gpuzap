@@ -78,6 +78,10 @@ vuln: ## Scan dependencies for known vulnerabilities
 actionlint: ## Lint GitHub Actions workflows
 	$(TOOL) actionlint
 
+.PHONY: apidiff
+apidiff: ## Fail if HEAD breaks the public API since APIDIFF_BASE (default: the latest v* tag)
+	sh hack/apidiff.sh $(APIDIFF_BASE)
+
 .PHONY: tidy
 tidy: ## Tidy go.mod in the main and tools modules
 	$(GO) mod tidy

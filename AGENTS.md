@@ -8,12 +8,15 @@ cordons and drains nodes. See [README.md](README.md) for the layout.
 `make help` lists every target. CI runs `make ci`, `make check-generate`,
 `make test-root` and `make test-kernel` on each supported kernel. The `ci ok`
 job passes only when every other job did; it is the one check to require.
+Once a `v*` tag exists, `api ok` (`make apidiff`) fails a PR that breaks the
+public API, unless the PR carries the `breaking-change` label.
 
 ```bash
 make fmt               # gofumpt + goimports
 make lint              # golangci-lint
 make test              # go test -race
 make ci                # check-tidy lint test build build-linux vuln actionlint
+make apidiff           # public API breaks since the latest v* tag (APIDIFF_BASE=<ref>)
 make test-root         # eBPF and systemd tests, as root, on Linux
 make test-kernel       # linux/ tests as root in QEMU on 6.6 … stable (HVF on macOS, KVM on Linux)
 make test-kernel KERNELS=6.6
