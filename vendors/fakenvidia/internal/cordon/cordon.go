@@ -24,6 +24,7 @@ func (c Cordoner) Cordon(_ context.Context, f gpu.DeviceFile, lease time.Duratio
 func (c Cordoner) Uncordon(_ context.Context, f gpu.DeviceFile) error {
 	return c.Store.Update(func(s *machine.State) error {
 		s.Uncordon(f.Path)
+		s.RestartCrashLooping()
 		return nil
 	})
 }

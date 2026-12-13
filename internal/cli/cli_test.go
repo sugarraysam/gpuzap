@@ -11,20 +11,21 @@ import (
 	"github.com/sugarraysam/gpuzap/internal/cli"
 )
 
+type step struct {
+	args    string
+	want    []string
+	wantErr string
+}
+
 func TestScenario(t *testing.T) {
-	state := filepath.Join(t.TempDir(), "emulator.json")
-	steps := []struct {
-		args    string
-		want    []string
-		wantErr string
-	}{
+	run(t, []step{
 		{args: "get gpus", wantErr: "emulator not initialized"},
 		{args: "emulator init --gpus 4", want: []string{"emulating 4 x h100"}},
 		{args: "get gpus", want: []string{"gpu3   Ready    H100 SXM5 80GB   0000:04:00.0   0000:04:00.0"}},
 		{args: "emulator hold gpu2 --container 4f1c2a9e8d7b6c5a", want: []string{"pid 1002 holds gpu2"}},
 		{args: "get holders gpu2", want: []string{
-			"gpu2   1000   nvidia-persistenced   nvidia-persistenced.service   -              keep",
-			"gpu2   1002   python                -                             4f1c2a9e8d7b   block",
+			"gpu2   1000   nvidia-persistenced   nvidia-persistenced.service   -              -     keep",
+			"gpu2   1002   python                -                             4f1c2a9e8d7b   -     block",
 		}},
 		{args: "drain gpu2", wantErr: "cannot drain: gpu2 held by pid 1002 (python) in container 4f1c2a9e8d7b"},
 		{args: "get gpus", want: []string{"gpu2   Ready,Cordoned"}},
@@ -38,7 +39,35 @@ func TestScenario(t *testing.T) {
 		{args: "get gpus", want: []string{"gpu0   NotReady(emulated fault),Cordoned"}},
 		{args: "reset gpu9", wantErr: `no GPU "gpu9"`},
 		{args: "--vendor nvidia get gpus", wantErr: "no NVIDIA driver loaded"},
-	}
+	})
+}
+
+func TestPodScenario(t *testing.T) {
+	run(t, []step{
+		{args: "emulator init --gpus 8", want: []string{"emulating 8 x h100"}},
+		{args: "emulator hold gpu3 --pod ml/trainer-0/trainer --labels app=trainer", want: []string{"pid 1002 holds gpu3"}},
+		{args: "emulator hold gpu5 --pod serving/inference-0/server --labels app=inference", want: []string{"pid 1003 holds gpu5"}},
+		{args: "emulator hold gpu3 --pod ml/trainer-0", wantErr: "want NAMESPACE/NAME/CONTAINER"},
+		{args: "get holders gpu3", want: []string{"ml/trainer-0/trainer   block"}},
+		{args: "get holders gpu3 --evict-pods app=trainer", want: []string{"ml/trainer-0/trainer   evict"}},
+		{args: "drain gpu3", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer"},
+		{args: "drain gpu3 --evict-pods app=inference", wantErr: "in pod ml/trainer-0 container trainer"},
+		{args: "drain gpu3 --evict-pods app=(", wantErr: "--evict-pods"},
+		{args: "uncordon gpu3", want: []string{"gpu3 uncordoned"}},
+		{args: "reset gpu3 --evict-pods app=trainer --dry-run", want: []string{
+			"evicting pod ml/trainer-0 container trainer (dry run)", "gpu3 would be reset (dry run)",
+		}},
+		{args: "reset gpu3 --evict-pods app=trainer --grace-period 1s", want: []string{
+			"evicting pod ml/trainer-0 container trainer; the kubelet restarts it in place",
+			"evicting unit nvidia-dcgm.service", "gpu3 reset",
+		}},
+		{args: "get holders", want: []string{"gpu3   1004   python", "ml/trainer-0/trainer", "gpu5   1003   python"}},
+	})
+}
+
+func run(t *testing.T, steps []step) {
+	t.Helper()
+	state := filepath.Join(t.TempDir(), "emulator.json")
 	for _, step := range steps {
 		var out bytes.Buffer
 		cmd := cli.New("test")

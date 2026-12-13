@@ -15,6 +15,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/sys v0.51.0
 	google.golang.org/grpc v1.86.0
+	k8s.io/apimachinery v0.37.4
 	k8s.io/cri-api v0.37.4
 	k8s.io/cri-client v0.37.4
 	k8s.io/klog/v2 v2.140.0

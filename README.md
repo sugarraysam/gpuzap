@@ -8,8 +8,8 @@ drains nodes.
 | Node | GPU (`gpu.Device`) |
 | Pod on a node | process holding `/dev/nvidiaN` (`gpu.Holder`) |
 | `cordon` | new opens of the GPU fail with `EBUSY` (an eBPF cgroup device program); gpuzap's own reset is exempt. The cordons a drain or reset takes are leased while it runs, so a gpuzap that dies fails open |
-| `drain` | cordon, stop the systemd units holding the GPU, refuse if a workload holds it |
-| `uncordon` | reopen the GPU and restart the stopped units |
+| `drain` | cordon, stop the systemd units and the Kubernetes containers you evict that hold the GPU, refuse if anything else holds it |
+| `uncordon` | reopen the GPU and restart the stopped units; the kubelet restarts the stopped containers |
 | — | `reset`: drain the GPU and every GPU that resets with it, reset, check health, uncordon |
 
 ## Try it
@@ -29,6 +29,35 @@ export GPUZAP_VENDOR=fakenvidia
 ./bin/gpuzap reset gpu3            # refused: a workload holds gpu3
 ./bin/gpuzap reset gpu5            # cordon, evict dcgm, reset, uncordon
 ```
+
+## Kubernetes pods
+
+A GPU on a Kubernetes node is held by containers of pods. `drain` and
+`reset` stop the ones you pick with a label selector, through the node's
+container runtime (CRI, the socket `crictl` uses), and never touch a pod on
+another GPU:
+
+```bash
+./bin/gpuzap emulator hold gpu3 --pod ml/trainer-0/trainer --labels app=trainer
+./bin/gpuzap emulator hold gpu5 --pod ml/trainer-1/trainer --labels app=trainer
+./bin/gpuzap get holders gpu3 --evict-pods app=trainer
+./bin/gpuzap reset gpu3 --evict-pods app=trainer   # trainer-1 on gpu5 keeps running
+```
+
+gpuzap stops the container; it does not evict or delete the pod. The pod
+stays bound to the node and keeps its GPUs, so the scheduler gives gpu3 to
+no one else during the reset. The kubelet restarts the container in place;
+while gpu3 is cordoned the restart fails with `EBUSY` and backs off, and
+once gpu3 is uncordoned the next restart lands on it again. The cost is a
+short `CrashLoopBackOff` and up to the kubelet's maximum back-off (5 minutes
+by default) before the pod runs again.
+
+This suits pods with `restartPolicy: Always`. A Job's pod (`Never`,
+`OnFailure`) ends when its container stops, so leave it out of the
+selector. To move pods off a GPU for good, evict them through the API
+server instead. `--keep-pods` names containers a reset can live with, such
+as `nvidia-persistenced` in a driver container. Every other container
+holding the GPU refuses the drain.
 
 ## Requirements
 

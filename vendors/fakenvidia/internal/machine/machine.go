@@ -5,6 +5,7 @@ package machine
 
 import (
 	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,12 +31,13 @@ const (
 )
 
 type State struct {
-	Model     string
-	GPUs      []GPU
-	Processes []Process
-	Units     []Unit
-	Cordons   []Cordon
-	NextPID   int
+	Model        string
+	GPUs         []GPU
+	Processes    []Process
+	CrashLooping []Process `json:",omitempty"`
+	Units        []Unit
+	Cordons      []Cordon
+	NextPID      int
 }
 
 // Cordon is a cordoned device file. A zero Lapses never lapses.
@@ -63,8 +65,9 @@ func (g GPU) File() gpu.DeviceFile {
 type Process struct {
 	PID       int
 	Command   string
-	Unit      string `json:",omitempty"`
-	Container string `json:",omitempty"`
+	Unit      string   `json:",omitempty"`
+	Container string   `json:",omitempty"`
+	Pod       *gpu.Pod `json:",omitempty"`
 	Paths     []string
 }
 
@@ -149,14 +152,62 @@ func (s *State) Kill(pid int) error {
 	return nil
 }
 
-// StopContainer ends the processes of a container, as CRI StopContainer does.
+// StopContainer kills a container; the emulated kubelet restarts a pod's
+// container (ASSUMPTIONS.md A13-A15).
 func (s *State) StopContainer(id string) error {
-	n := len(s.Processes)
-	s.Processes = slices.DeleteFunc(s.Processes, func(p Process) bool { return p.Container == id })
-	if len(s.Processes) == n {
+	var stopped []Process
+	s.Processes = slices.DeleteFunc(s.Processes, func(p Process) bool {
+		if p.Container == id {
+			stopped = append(stopped, p)
+			return true
+		}
+		return false
+	})
+	if len(stopped) == 0 {
 		return fmt.Errorf("no running container %s", id)
 	}
+	if stopped[0].Pod == nil {
+		return nil
+	}
+	restarted := restartedID(id)
+	for i := range stopped {
+		stopped[i].Container = restarted
+	}
+	s.restart(stopped)
 	return nil
+}
+
+func restartedID(id string) string {
+	sum := sha256.Sum256([]byte(id))
+	return hex.EncodeToString(sum[:])
+}
+
+// restart starts a container, or parks it in back-off if it opens a cordoned GPU.
+func (s *State) restart(container []Process) {
+	if slices.ContainsFunc(container, func(p Process) bool { return slices.ContainsFunc(p.Paths, s.IsCordoned) }) {
+		s.CrashLooping = append(s.CrashLooping, container...)
+		return
+	}
+	for _, p := range container {
+		_, _ = s.Open(p)
+	}
+}
+
+// RestartCrashLooping runs at uncordon; a real kubelet waits out its back-off (A15).
+func (s *State) RestartCrashLooping() {
+	waiting := s.CrashLooping
+	s.CrashLooping = nil
+	byContainer := map[string][]Process{}
+	var order []string
+	for _, p := range waiting {
+		if byContainer[p.Container] == nil {
+			order = append(order, p.Container)
+		}
+		byContainer[p.Container] = append(byContainer[p.Container], p)
+	}
+	for _, id := range order {
+		s.restart(byContainer[id])
+	}
 }
 
 func (s *State) unit(name string) *Unit {

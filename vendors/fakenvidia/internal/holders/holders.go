@@ -20,7 +20,7 @@ func (f Finder) Holders(_ context.Context, files []gpu.DeviceFile) (holders []gp
 			for _, file := range files {
 				if slices.Contains(p.Paths, file.Path) {
 					holders = append(holders, gpu.Holder{
-						PID: p.PID, Command: p.Command, Unit: p.Unit, Container: p.Container, Path: file.Path,
+						PID: p.PID, Command: p.Command, Unit: p.Unit, Container: p.Container, Pod: p.Pod, Path: file.Path,
 					})
 				}
 			}
