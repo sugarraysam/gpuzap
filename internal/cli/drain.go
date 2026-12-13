@@ -9,9 +9,10 @@ import (
 	"github.com/sugarraysam/gpuzap/gpu"
 )
 
-type operation func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error
+type gpuOp func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error
 
-func maintain(o *options, cmd *cobra.Command, args []string, timeout time.Duration, op operation) error {
+// onGPUs selects the GPUs args name and runs op on them.
+func onGPUs(o *options, cmd *cobra.Command, args []string, timeout time.Duration, op gpuOp) error {
 	h, err := o.helper(cmd, timeout)
 	if err != nil {
 		return err
@@ -28,7 +29,7 @@ func newCordon(o *options) *cobra.Command {
 		Use:   "cordon GPU... | all",
 		Short: "Stop new processes from opening the GPUs; running ones keep them",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return maintain(o, cmd, args, 0, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+			return onGPUs(o, cmd, args, 0, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
 				return h.Cordon(cmd.Context(), gpus)
 			})
 		},
@@ -40,7 +41,7 @@ func newUncordon(o *options) *cobra.Command {
 		Use:   "uncordon GPU... | all",
 		Short: "Reopen the GPUs and restart the units drain stopped",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return maintain(o, cmd, args, 0, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+			return onGPUs(o, cmd, args, 0, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
 				return h.Uncordon(cmd.Context(), gpus)
 			})
 		},
@@ -60,7 +61,7 @@ func newDrain(o *options) *cobra.Command {
   gpuzap drain gpu3 --evict-pods ''                      # every pod on gpu3
   gpuzap drain gpu3 --evict-pods app=trainer --keep-pods app=nvidia-driver`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return maintain(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+			return onGPUs(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
 				if err := pods.apply(cmd, &h); err != nil {
 					return err
 				}
@@ -84,7 +85,7 @@ func newReset(o *options) *cobra.Command {
 		Use:   "reset GPU... | all",
 		Short: "Drain the GPUs and everything in their reset group, reset, check health, uncordon",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return maintain(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+			return onGPUs(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
 				if err := pods.apply(cmd, &h); err != nil {
 					return err
 				}
