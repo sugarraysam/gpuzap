@@ -1,6 +1,7 @@
 GO      ?= go
 TOOL    := $(GO) tool -modfile=tools/go.mod
 BIN     := bin/gpuzap
+HOST_GOOS := $(shell $(GO) env GOOS)
 VERSION ?= $(shell git describe --tags --always --dirty 2>/dev/null || echo dev)
 LDFLAGS := -s -w -X main.version=$(VERSION)
 
@@ -52,12 +53,22 @@ fmt: ## Format code (gofumpt + goimports)
 	$(TOOL) golangci-lint fmt
 
 .PHONY: lint
-lint: ## Run golangci-lint
+lint: ## Run golangci-lint, also for linux when the host is not
 	$(TOOL) golangci-lint run
+	$(call lint-linux)
 
 .PHONY: lint-fix
 lint-fix: ## Run golangci-lint and apply its fixes
 	$(TOOL) golangci-lint run --fix
+	$(call lint-linux,--fix)
+
+# `GOOS=linux go tool` builds a linux binary this host cannot run, so run the
+# host's binary with GOOS=linux.
+ifeq ($(HOST_GOOS),linux)
+lint-linux =
+else
+lint-linux = GOOS=linux "$$($(TOOL) -n golangci-lint)" run $(1)
+endif
 
 .PHONY: vuln
 vuln: ## Scan dependencies for known vulnerabilities
