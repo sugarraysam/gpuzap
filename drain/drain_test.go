@@ -275,6 +275,60 @@ func TestRunsWaitForTheHostLock(t *testing.T) {
 	}
 }
 
+func TestLockTimeout(t *testing.T) {
+	defer drain.SetLockNotice(20 * time.Millisecond)()
+	tests := []struct {
+		name        string
+		lockTimeout time.Duration
+		releaseIn   time.Duration
+		wantErr     error
+		wantOut     string
+	}{
+		{
+			name:    "free lock, no notice",
+			wantOut: "gpu3 cordoned\n",
+		},
+		{
+			name:        "gives up after the lock timeout",
+			lockTimeout: 50 * time.Millisecond,
+			releaseIn:   time.Hour,
+			wantErr:     context.DeadlineExceeded,
+			wantOut:     "waiting for another gpuzap run to release the host lock\n",
+		},
+		{
+			name:        "says it waits, then runs",
+			lockTimeout: 5 * time.Second,
+			releaseIn:   100 * time.Millisecond,
+			wantOut:     "waiting for another gpuzap run to release the host lock\ngpu3 cordoned\n",
+		},
+		{
+			name:        "gives up before the notice",
+			lockTimeout: 5 * time.Millisecond,
+			releaseIn:   time.Hour,
+			wantErr:     context.DeadlineExceeded,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEmulator(t, "h100")
+			if tt.releaseIn > 0 {
+				unlock, err := e.host.Lock(t.Context())
+				require.NoError(t, err)
+				release := time.AfterFunc(tt.releaseIn, func() { _ = unlock() })
+				t.Cleanup(func() {
+					if release.Stop() {
+						require.NoError(t, unlock())
+					}
+				})
+			}
+			h := e.helper()
+			h.LockTimeout = tt.lockTimeout
+			require.ErrorIs(t, h.Cordon(t.Context(), e.gpus("gpu3")), tt.wantErr)
+			require.Equal(t, tt.wantOut, e.out.String())
+		})
+	}
+}
+
 func TestCordonsWhenTheRunEnds(t *testing.T) {
 	const lease = 30 * time.Millisecond
 	tests := []struct {
