@@ -15,6 +15,9 @@ func Select(devices []gpu.Device, args []string) ([]gpu.Device, error) {
 		return nil, errors.New("name at least one GPU, or all")
 	}
 	if slices.Contains(args, "all") {
+		if len(args) > 1 {
+			return nil, errors.New("all already names every GPU; pass it alone")
+		}
 		return devices, nil
 	}
 	var picked []gpu.Device

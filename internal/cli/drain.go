@@ -84,7 +84,7 @@ func newReset(o *options) *cobra.Command {
 	)
 	cmd := &cobra.Command{
 		Use:   "reset GPU... | all",
-		Short: "Drain the GPUs and everything in their reset group, reset, check health, uncordon",
+		Short: "Drain the GPUs, reset them, check health, uncordon; refuse to reset part of a reset group",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return onGPUs(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
 				if err := pods.apply(&h); err != nil {
