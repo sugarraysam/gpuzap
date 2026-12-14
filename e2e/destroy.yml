@@ -1,0 +1,28 @@
+---
+- name: Destroy
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  tasks:
+    - name: Stop the VMs
+      ansible.builtin.shell: |
+        set -u
+        for pidfile in {{ molecule_ephemeral_directory }}/vms/*/qemu.pid; do
+          [ -f "$pidfile" ] || continue
+          pid=$(cat "$pidfile")
+          kill "$pid" 2>/dev/null || continue
+          for _ in $(seq 50); do kill -0 "$pid" 2>/dev/null || break; sleep 0.2; done
+          kill -9 "$pid" 2>/dev/null || true
+        done
+      changed_when: true
+
+    - name: Remove the VMs
+      ansible.builtin.file:
+        path: "{{ molecule_ephemeral_directory }}/vms"
+        state: absent
+
+    - name: Forget the instances
+      ansible.builtin.copy:
+        content: "[]\n"
+        dest: "{{ molecule_instance_config }}"
+        mode: "0600"

@@ -6,8 +6,9 @@ cordons and drains nodes. See [README.md](README.md) for the layout.
 ## Commands
 
 `make help` lists every target. CI runs `make ci`, `make check-generate`,
-`make test-root` and `make test-kernel` on each supported kernel. The `ci ok`
-job passes only when every other job did; it is the one check to require.
+`make test-root`, `make test-kernel` on each supported kernel, and `make e2e`
+per scenario. The `ci ok` job passes only when every other job did; it is the
+one check to require.
 Once a `v*` tag exists, `api ok` (`make apidiff`) fails a PR that breaks the
 public API, unless the PR carries the `breaking-change` label.
 
@@ -21,6 +22,8 @@ make apidiff           # public API breaks since the latest v* tag (APIDIFF_BASE
 make test-root         # eBPF and systemd tests, as root, on Linux
 make test-kernel       # linux/ tests as root in QEMU on 6.6 … stable (HVF on macOS, KVM on Linux)
 make test-kernel KERNELS=6.6
+make e2e               # Molecule scenarios in Ubuntu QEMU VMs (needs qemu, uv)
+make e2e E2E_SCENARIOS=no-gpu
 make generate          # rebuild the eBPF objects after editing a *.bpf.c
 ```
 
@@ -55,8 +58,11 @@ make tag VERSION=v0.1.0-alpha          # after that PR merges: git tag -s, push
   cobra, testify) before writing your own.
 - `internal/fakehost` and the `emulator` command are for development: the
   command builds only with `-tags emulator`, and release binaries never link it.
-- Every behaviour `fakehost` fakes has a row in its `ASSUMPTIONS.md` with a
-  public source, or is marked `unverified`.
+- Every behaviour `fakehost` or an e2e role fakes has a row in its
+  `ASSUMPTIONS.md` with a public source, or is marked `unverified`.
+- `internal/fakehost` fakes the whole `gpu.Host` in userspace; `e2e/` fakes only
+  the vendor's driver under the real `vendors/` and `linux/` code. An e2e
+  scenario is a profile (a kind of host) plus Go tests; see `e2e/README.md`.
 - The project is independent: no references to any company's internal
   systems, hosts or tooling, in code, docs, commits or PRs.
 - Tests are table-driven and use testify's `require`.

@@ -1,0 +1,35 @@
+---
+# Shared by every scenario: make e2e passes it with -c. A scenario's own
+# molecule.yml names its profile (E2E_PROFILE) and its Go tests (E2E_RUN).
+driver:
+  name: default
+  options:
+    managed: true
+platforms:
+  - name: ubuntu2404
+    image: ubuntu-24.04
+  - name: ubuntu2604
+    image: ubuntu-26.04
+ansible:
+  cfg:
+    defaults:
+      host_key_checking: false
+      timeout: 60
+    ssh_connection:
+      pipelining: true
+  playbooks:
+    create: ../../create.yml
+    destroy: ../../destroy.yml
+    prepare: ../../prepare.yml
+    converge: ../../converge.yml
+    verify: ../../verify.yml
+scenario:
+  test_sequence:
+    - destroy
+    - syntax
+    - create
+    - prepare
+    - converge
+    - idempotence
+    - verify
+    - destroy

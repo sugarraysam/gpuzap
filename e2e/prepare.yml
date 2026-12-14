@@ -1,0 +1,29 @@
+---
+- name: Prepare the host its profile describes
+  hosts: all
+  become: true
+  vars_files:
+    - profiles/{{ lookup('env', 'E2E_PROFILE') }}.yml
+  tasks:
+    - name: Wait for cloud-init
+      ansible.builtin.command: cloud-init status --wait
+      register: cloud_init
+      changed_when: false
+      failed_when: cloud_init.rc not in [0, 2]
+
+    - name: Make the e2e directory
+      ansible.builtin.file:
+        path: /etc/gpuzap-e2e
+        state: directory
+        mode: "0755"
+
+    - name: Record the profile for the tests
+      ansible.builtin.copy:
+        content: "{{ profile | combine({'name': lookup('env', 'E2E_PROFILE')}) | to_nice_json }}\n"
+        dest: /etc/gpuzap-e2e/profile.json
+        mode: "0644"
+
+    - name: Install the fake {{ profile.vendor }} driver
+      ansible.builtin.include_role:
+        name: fake_{{ profile.vendor }}
+      when: profile.vendor != 'none'

@@ -1,0 +1,19 @@
+---
+- name: Install gpuzap and its e2e tests
+  hosts: all
+  become: true
+  vars:
+    arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
+    dist: "{{ playbook_dir }}/../dist"
+  tasks:
+    - name: Install gpuzap, as make build-linux built it
+      ansible.builtin.copy:
+        src: "{{ dist }}/gpuzap-linux-{{ arch }}"
+        dest: /usr/local/bin/gpuzap
+        mode: "0755"
+
+    - name: Install the e2e test binary, as make e2e-build built it
+      ansible.builtin.copy:
+        src: "{{ dist }}/e2e-linux-{{ arch }}.test"
+        dest: /usr/local/libexec/gpuzap-e2e/
+        mode: "0755"

@@ -10,7 +10,7 @@ GORELEASER := $(GO) run github.com/goreleaser/goreleaser/v2@v2.20.6
 
 .PHONY: help
 help: ## Show this help
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  \033[36m%-14s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
 .PHONY: build
 build: ## Build bin/gpuzap for the host platform
@@ -64,6 +64,27 @@ KERNELS ?= 6.6 6.8 6.12 6.18 stable
 test-kernel: ## Run the linux/ tests as root in a QEMU VM on each of KERNELS (needs docker, qemu)
 	for k in $(KERNELS); do sh hack/test-vm.sh $$k ./linux/... || exit 1; done
 
+E2E_SCENARIOS ?= $(notdir $(patsubst %/,%,$(dir $(wildcard e2e/molecule/*/molecule.yml))))
+E2E_JOBS      ?= 2
+
+.PHONY: e2e-scenarios
+e2e-scenarios: ## Print the e2e scenarios, one per e2e/molecule/<scenario>/molecule.yml
+	@echo $(E2E_SCENARIOS)
+
+.PHONY: e2e-build
+e2e-build: build-linux ## Cross-build the e2e test binaries into dist/
+	for arch in amd64 arm64; do \
+		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) test -c -tags e2e -o dist/e2e-linux-$$arch.test ./e2e/tests || exit 1; \
+	done
+
+# One molecule process per scenario: its --workers needs a galaxy.yml.
+.PHONY: e2e
+e2e: e2e-build ## Run the e2e scenarios in QEMU VMs, E2E_JOBS at once (E2E_SCENARIOS="no-gpu ..."; needs qemu, uv)
+	$(MAKE) -j $(E2E_JOBS) $(addprefix e2e-,$(E2E_SCENARIOS))
+
+e2e-%:
+	cd e2e && uv run --locked molecule -c molecule/base.yml test -s $*
+
 # Apple clang has no BPF target, so go generate runs in a pinned Go image with
 # clang on every platform; CI checks the committed objects match.
 BPF_IMAGE := golang:1.27.5-trixie@sha256:0927a69e8e51ee2a7c8a9eebd81faf0dc9b363f3192a7e84f8c9b41635565f3c
@@ -85,6 +106,7 @@ lint: ## Run golangci-lint, with and without the emulator build tag, also for li
 	$(TOOL) golangci-lint run
 	$(TOOL) golangci-lint run --build-tags emulator
 	$(call lint-linux)
+	GOOS=linux "$$($(TOOL) -n golangci-lint)" run --build-tags e2e ./e2e/...
 
 .PHONY: lint-fix
 lint-fix: ## Run golangci-lint and apply its fixes

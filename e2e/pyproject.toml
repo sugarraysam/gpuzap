@@ -1,0 +1,13 @@
+[project]
+name = "gpuzap-e2e"
+version = "0"
+description = "gpuzap end-to-end tests: Molecule scenarios in QEMU VMs"
+requires-python = ">=3.12"
+dependencies = [
+    "ansible-core",
+    "molecule",
+    "pycdlib",
+]
+
+[tool.uv]
+package = false

@@ -1,0 +1,28 @@
+---
+- name: Verify
+  hosts: all
+  become: true
+  gather_facts: false
+  vars:
+    run: "{{ lookup('env', 'E2E_RUN') }}"
+  tasks:
+    - name: Run the Go tests matching {{ run }}
+      ansible.builtin.shell: >-
+        /usr/local/libexec/gpuzap-e2e/e2e-linux-*.test
+        -test.v -test.count=1 -test.timeout=20m -test.run '{{ run }}' 2>&1
+      register: tests
+      changed_when: false
+      failed_when: false
+
+    - name: Show their output
+      ansible.builtin.debug:
+        var: tests.stdout_lines
+
+    - name: Fail unless they ran and passed
+      ansible.builtin.assert:
+        that:
+          - run | length > 0
+          - tests.rc == 0
+          - "'no tests to run' not in tests.stdout"
+        fail_msg: "{{ run }} failed or matched no test"
+        quiet: true
