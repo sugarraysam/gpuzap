@@ -76,6 +76,8 @@ type Unit struct {
 	Command string
 	Enabled bool
 	Active  bool
+	// StoppedByGpuzap marks a unit gpuzap stopped and may start again.
+	StoppedByGpuzap bool `json:",omitempty"`
 	// OpensGPUs is true for daemons that open every GPU they are allowed to.
 	OpensGPUs bool
 }
@@ -232,6 +234,26 @@ func (s *State) StopUnit(name string) error {
 	u.Active = false
 	s.Processes = slices.DeleteFunc(s.Processes, func(p Process) bool { return p.Unit == name })
 	return nil
+}
+
+// StopUnitForGpuzap stops a running unit and marks it as stopped by gpuzap.
+func (s *State) StopUnitForGpuzap(name string) error {
+	u := s.unit(name)
+	if u == nil || !u.Active {
+		return nil
+	}
+	u.StoppedByGpuzap = true
+	return s.StopUnit(name)
+}
+
+// StartUnitForGpuzap starts the unit only if gpuzap stopped it.
+func (s *State) StartUnitForGpuzap(name string) error {
+	u := s.unit(name)
+	if u == nil || !u.StoppedByGpuzap {
+		return nil
+	}
+	u.StoppedByGpuzap = false
+	return s.StartUnit(name)
 }
 
 // StartUnit starts an enabled unit. A daemon that opens GPUs skips the

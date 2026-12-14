@@ -266,6 +266,34 @@ func TestDrainThenUncordon(t *testing.T) {
 	require.NoError(t, err)
 }
 
+func TestUncordonStartsOnlyUnitsGpuzapStopped(t *testing.T) {
+	tests := []struct {
+		name         string
+		operatorStop bool
+		drain        bool
+		wantDCGM     bool
+	}{
+		{name: "stopped by a drain", drain: true, wantDCGM: true},
+		{name: "stopped by an operator", operatorStop: true, drain: true, wantDCGM: false},
+		{name: "running, never drained", wantDCGM: true},
+		{name: "stopped by an operator, never drained", operatorStop: true, wantDCGM: false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEmulator(t, "h100")
+			h := e.helper()
+			if tt.operatorStop {
+				require.NoError(t, e.host.SetUnit(fakenvidia.DCGM, false))
+			}
+			if tt.drain {
+				require.NoError(t, h.Drain(t.Context(), e.gpus("gpu0"), false))
+			}
+			require.NoError(t, h.Uncordon(t.Context(), e.gpus("all")))
+			require.Equal(t, tt.wantDCGM, e.dcgmActive())
+		})
+	}
+}
+
 func TestRunsWaitForTheHostLock(t *testing.T) {
 	tests := []struct {
 		name string

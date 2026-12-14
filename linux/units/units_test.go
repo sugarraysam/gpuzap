@@ -3,6 +3,7 @@ package units_test
 import (
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -11,6 +12,11 @@ import (
 
 	"github.com/sugarraysam/gpuzap/linux/units"
 )
+
+func TestStartUnitLeavesUnitsGpuzapDidNotStop(t *testing.T) {
+	m := units.Manager{Dir: t.TempDir()}
+	require.NoError(t, m.StartUnit(t.Context(), "operator-stopped.service"), "no record, so no D-Bus call")
+}
 
 func TestStopUnit(t *testing.T) {
 	if os.Geteuid() != 0 {
@@ -21,15 +27,32 @@ func TestStopUnit(t *testing.T) {
 	}
 	ctx := t.Context()
 	unit := "gpuzap-test-" + strconv.Itoa(os.Getpid()) + ".service"
-	require.NoError(t, exec.CommandContext(ctx, "systemd-run", "--unit", unit, "sleep", "600").Run())
+	file := "/run/systemd/system/" + unit
+	require.NoError(t, os.WriteFile(file, []byte("[Service]\nExecStart=/bin/sleep 600\n"), 0o644))
+	systemctl := func(args ...string) { require.NoError(t, exec.CommandContext(ctx, "systemctl", args...).Run(), args) }
+	systemctl("daemon-reload")
+	t.Cleanup(func() {
+		_ = exec.Command("systemctl", "stop", unit).Run()
+		_ = os.Remove(file)
+		_ = exec.Command("systemctl", "daemon-reload").Run()
+	})
+	systemctl("start", unit)
 	require.Equal(t, "active", activeState(t, unit))
 
-	m := units.Manager{}
+	m := units.Manager{Dir: t.TempDir()}
 	require.NoError(t, m.StopUnit(ctx, unit))
 	require.NotEqual(t, "active", activeState(t, unit))
+	require.FileExists(t, filepath.Join(m.Dir, unit))
 
-	require.NoError(t, m.StartUnit(ctx, unit), "a transient unit is not enabled, so starting it does nothing")
-	require.NotEqual(t, "active", activeState(t, unit))
+	require.NoError(t, m.StartUnit(ctx, unit))
+	require.Equal(t, "active", activeState(t, unit))
+	require.NoFileExists(t, filepath.Join(m.Dir, unit))
+
+	systemctl("stop", unit)
+	require.NoError(t, m.StopUnit(ctx, unit), "a stopped unit is not recorded")
+	require.NoFileExists(t, filepath.Join(m.Dir, unit))
+	require.NoError(t, m.StartUnit(ctx, unit))
+	require.NotEqual(t, "active", activeState(t, unit), "a unit stopped by someone else stays stopped")
 }
 
 func activeState(t *testing.T, unit string) string {

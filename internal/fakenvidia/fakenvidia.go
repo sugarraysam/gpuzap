@@ -164,6 +164,16 @@ func (h Host) ResetCount(d gpu.Device) (n int, err error) {
 	return n, err
 }
 
+// SetUnit starts or stops a unit the way an operator would, outside gpuzap.
+func (h Host) SetUnit(name string, active bool) error {
+	return h.store.Update(func(s *machine.State) error {
+		if active {
+			return s.StartUnit(name)
+		}
+		return s.StopUnit(name)
+	})
+}
+
 func (h Host) UnitActive(name string) (active bool, err error) {
 	err = h.store.View(func(s *machine.State) error {
 		active = s.UnitActive(name)
