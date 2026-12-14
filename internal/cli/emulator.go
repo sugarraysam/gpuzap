@@ -139,19 +139,15 @@ func newEmulatorRelease(e *emulator) *cobra.Command {
 func newEmulatorUnit(e *emulator, verb string) *cobra.Command {
 	return &cobra.Command{
 		Use:     verb + " UNIT",
-		Short:   strings.ToUpper(verb[:1]) + verb[1:] + " an emulated systemd unit",
+		Short:   strings.ToUpper(verb[:1]) + verb[1:] + " an emulated systemd unit, as an operator would",
 		Example: "  gpuzap emulator " + verb + " " + fakenvidia.FabricManager,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			emu, ctx := e.host(), cmd.Context()
-			run, done := emu.StartUnit, "started"
-			if verb == "stop" {
-				run, done = emu.StopUnit, "stopped"
-			}
-			if err := run(ctx, args[0]); err != nil {
+			done := map[bool]string{true: "started", false: "stopped"}
+			if err := e.host().SetUnit(args[0], verb == "start"); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", args[0], done)
+			fmt.Fprintf(cmd.OutOrStdout(), "%s %s\n", args[0], done[verb == "start"])
 			return nil
 		},
 	}
