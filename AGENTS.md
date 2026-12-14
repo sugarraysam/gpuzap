@@ -15,7 +15,7 @@ public API, unless the PR carries the `breaking-change` label.
 make fmt               # gofumpt + goimports
 make lint              # golangci-lint
 make test              # go test -race, with and without -tags emulator
-make build-emulator    # bin/gpuzap-emulator: the CLI plus the fakenvidia emulator
+make build-emulator    # bin/gpuzap-emulator: the CLI plus the fakehost emulator
 make ci                # check-tidy lint test build build-linux vuln actionlint
 make apidiff           # public API breaks since the latest v* tag (APIDIFF_BASE=<ref>)
 make test-root         # eBPF and systemd tests, as root, on Linux
@@ -53,9 +53,9 @@ make tag VERSION=v0.1.0-alpha          # after that PR merges: git tag -s, push
 - Never name a directory `vendor/`: Go treats it as vendored modules.
 - Reuse maintained libraries (cilium/ebpf, prometheus/procfs, go-systemd,
   cobra, testify) before writing your own.
-- `internal/fakenvidia` and the `emulator` command are for development: the
+- `internal/fakehost` and the `emulator` command are for development: the
   command builds only with `-tags emulator`, and release binaries never link it.
-- Every behaviour `fakenvidia` fakes has a row in its `ASSUMPTIONS.md` with a
+- Every behaviour `fakehost` fakes has a row in its `ASSUMPTIONS.md` with a
   public source, or is marked `unverified`.
 - The project is independent: no references to any company's internal
   systems, hosts or tooling, in code, docs, commits or PRs.

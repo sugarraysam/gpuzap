@@ -17,7 +17,7 @@ build: ## Build bin/gpuzap for the host platform
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN) ./cmd/gpuzap
 
 .PHONY: build-emulator
-build-emulator: ## Build bin/gpuzap-emulator: the CLI plus the fakenvidia emulator, for development only
+build-emulator: ## Build bin/gpuzap-emulator: the CLI plus the fakehost emulator, for development only
 	CGO_ENABLED=0 $(GO) build -tags emulator -trimpath -ldflags '$(LDFLAGS)' -o bin/gpuzap-emulator ./cmd/gpuzap
 
 .PHONY: build-linux

@@ -16,19 +16,19 @@ import (
 
 	"github.com/sugarraysam/gpuzap/drain"
 	"github.com/sugarraysam/gpuzap/gpu"
-	"github.com/sugarraysam/gpuzap/internal/fakenvidia"
+	"github.com/sugarraysam/gpuzap/internal/fakehost"
 )
 
 type emulator struct {
 	t    *testing.T
-	host fakenvidia.Host
+	host fakehost.Host
 	view gpu.Host
 	out  *bytes.Buffer
 }
 
 // oneGroup puts every emulated GPU in one reset group, the way an XGMI hive
 // resets together. The fake still resets only the device Reset is called on.
-type oneGroup struct{ fakenvidia.Host }
+type oneGroup struct{ fakehost.Host }
 
 func (h oneGroup) Devices(ctx context.Context) ([]gpu.Device, error) {
 	all, err := h.Host.Devices(ctx)
@@ -49,9 +49,9 @@ func (g grouped) Info() gpu.DeviceInfo {
 func newEmulator(t *testing.T) *emulator {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "state.json")
-	host := fakenvidia.New(path)
+	host := fakehost.New(path)
 	e := &emulator{t: t, host: host, view: host, out: &bytes.Buffer{}}
-	require.NoError(t, e.host.Init(fakenvidia.ModelH100, 8))
+	require.NoError(t, e.host.Init(fakehost.ModelH100, 8))
 	return e
 }
 
@@ -83,14 +83,14 @@ func (e *emulator) cordoned() []string {
 
 func (e *emulator) dcgmActive() bool {
 	e.t.Helper()
-	active, err := e.host.UnitActive(fakenvidia.DCGM)
+	active, err := e.host.UnitActive(fakehost.DCGM)
 	require.NoError(e.t, err)
 	return active
 }
 
 func (e *emulator) workload(name string) {
 	e.t.Helper()
-	_, err := e.host.Hold(fakenvidia.Process{Command: "python", Container: "0123456789abcdef"}, e.gpus(name))
+	_, err := e.host.Hold(fakehost.Process{Command: "python", Container: "0123456789abcdef"}, e.gpus(name))
 	require.NoError(e.t, err)
 }
 
@@ -173,7 +173,7 @@ func TestReset(t *testing.T) {
 		{
 			name: "a failed reset says so",
 			setup: func(e *emulator) {
-				require.NoError(e.t, e.host.Inject(e.gpus("gpu3")[0], fakenvidia.Fault{FailReset: true}))
+				require.NoError(e.t, e.host.Inject(e.gpus("gpu3")[0], fakehost.Fault{FailReset: true}))
 				drained("gpu3")(e)
 			},
 			reset:        []string{"gpu3"},
@@ -184,7 +184,7 @@ func TestReset(t *testing.T) {
 		{
 			name: "a GPU still unhealthy after the reset says so",
 			setup: func(e *emulator) {
-				require.NoError(e.t, e.host.Inject(e.gpus("gpu3")[0], fakenvidia.Fault{Broken: true}))
+				require.NoError(e.t, e.host.Inject(e.gpus("gpu3")[0], fakehost.Fault{Broken: true}))
 				drained("gpu3")(e)
 			},
 			reset:        []string{"gpu3"},
@@ -195,7 +195,7 @@ func TestReset(t *testing.T) {
 		{
 			name: "a reset clears an unhealthy GPU",
 			setup: func(e *emulator) {
-				require.NoError(e.t, e.host.Inject(e.gpus("gpu3")[0], fakenvidia.Fault{Unhealthy: true}))
+				require.NoError(e.t, e.host.Inject(e.gpus("gpu3")[0], fakehost.Fault{Unhealthy: true}))
 				drained("gpu3")(e)
 			},
 			reset:        []string{"gpu3"},
@@ -245,12 +245,12 @@ func TestDrainThenUncordon(t *testing.T) {
 
 	require.NoError(t, h.Drain(ctx, e.gpus("gpu0"), false))
 	require.False(t, e.dcgmActive())
-	_, err := e.host.Hold(fakenvidia.Process{Command: "python"}, e.gpus("gpu0"))
+	_, err := e.host.Hold(fakehost.Process{Command: "python"}, e.gpus("gpu0"))
 	require.ErrorIs(t, err, syscall.EBUSY, "a cordoned GPU refuses new opens")
 
 	require.NoError(t, h.Uncordon(ctx, e.gpus("gpu0")))
 	require.True(t, e.dcgmActive())
-	_, err = e.host.Hold(fakenvidia.Process{Command: "python"}, e.gpus("gpu0"))
+	_, err = e.host.Hold(fakehost.Process{Command: "python"}, e.gpus("gpu0"))
 	require.NoError(t, err)
 }
 
@@ -271,7 +271,7 @@ func TestUncordonStartsOnlyUnitsGpuzapStopped(t *testing.T) {
 			e := newEmulator(t)
 			h := e.helper()
 			if tt.operatorStop {
-				require.NoError(t, e.host.SetUnit(fakenvidia.DCGM, false))
+				require.NoError(t, e.host.SetUnit(fakehost.DCGM, false))
 			}
 			if tt.drain {
 				require.NoError(t, h.Drain(t.Context(), e.gpus("gpu0"), false))
@@ -391,7 +391,7 @@ func TestCordonsWhenTheRunEnds(t *testing.T) {
 		{
 			name: "a failed reset leaves the drain's cordon",
 			run: func(ctx context.Context, e *emulator, h drain.Helper) error {
-				require.NoError(t, e.host.Inject(e.gpus("gpu3")[0], fakenvidia.Fault{FailReset: true}))
+				require.NoError(t, e.host.Inject(e.gpus("gpu3")[0], fakehost.Fault{FailReset: true}))
 				require.NoError(t, h.Drain(ctx, e.gpus("gpu3"), false))
 				return h.Reset(ctx, e.gpus("gpu3"), false)
 			},
@@ -424,7 +424,7 @@ func TestCordonsWhenTheRunEnds(t *testing.T) {
 }
 
 // noGroup is a host whose vendor does not know any GPU's reset group.
-type noGroup struct{ fakenvidia.Host }
+type noGroup struct{ fakehost.Host }
 
 func (h noGroup) Devices(ctx context.Context) ([]gpu.Device, error) {
 	all, err := h.Host.Devices(ctx)
@@ -459,7 +459,7 @@ func TestResetRefusesAnUnknownResetGroup(t *testing.T) {
 }
 
 // stuckUnits is a host whose units ignore a stop.
-type stuckUnits struct{ fakenvidia.Host }
+type stuckUnits struct{ fakehost.Host }
 
 func (stuckUnits) StopUnit(context.Context, string) error { return nil }
 
@@ -507,7 +507,7 @@ func TestSelect(t *testing.T) {
 // exemptions records whether gpuzap was exempt from the cordon each time a
 // device was reset or checked.
 type exemptions struct {
-	fakenvidia.Host
+	fakehost.Host
 	exempt bool
 	seen   *[]bool
 }
@@ -553,13 +553,13 @@ func TestResetRunsExemptFromTheCordon(t *testing.T) {
 }
 
 // stuckContainers is a host whose containers ignore a stop.
-type stuckContainers struct{ fakenvidia.Host }
+type stuckContainers struct{ fakehost.Host }
 
 func (stuckContainers) StopContainer(context.Context, string, time.Duration) error { return nil }
 
 // hungReset is a host whose resets run until ctx is done, the way a hung
 // nvidia-smi is killed by exec.CommandContext.
-type hungReset struct{ fakenvidia.Host }
+type hungReset struct{ fakehost.Host }
 
 func (h hungReset) Devices(ctx context.Context) ([]gpu.Device, error) {
 	all, err := h.Host.Devices(ctx)
@@ -601,20 +601,20 @@ func (h honorsCtx) StartUnit(ctx context.Context, name string) error {
 func TestInterrupted(t *testing.T) {
 	tests := []struct {
 		name         string
-		host         func(fakenvidia.Host) gpu.Host
+		host         func(fakehost.Host) gpu.Host
 		reset        bool
 		wantErr      string
 		wantCordoned []string
 	}{
 		{
 			name:         "an interrupted drain leaves the GPU cordoned",
-			host:         func(h fakenvidia.Host) gpu.Host { return stuckContainers{h} },
+			host:         func(h fakehost.Host) gpu.Host { return stuckContainers{h} },
 			wantErr:      "interrupted waiting for gpu3",
 			wantCordoned: []string{"/dev/nvidia3"},
 		},
 		{
 			name:         "an interrupted reset leaves the GPU cordoned",
-			host:         func(h fakenvidia.Host) gpu.Host { return hungReset{h} },
+			host:         func(h fakehost.Host) gpu.Host { return hungReset{h} },
 			reset:        true,
 			wantErr:      "reset gpu3: context canceled",
 			wantCordoned: []string{"/dev/nvidia3"},

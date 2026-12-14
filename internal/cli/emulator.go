@@ -14,18 +14,18 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/sugarraysam/gpuzap/gpu"
-	"github.com/sugarraysam/gpuzap/internal/fakenvidia"
+	"github.com/sugarraysam/gpuzap/internal/fakehost"
 )
 
 type emulator struct{ state string }
 
-func (e *emulator) host() fakenvidia.Host { return fakenvidia.New(e.state) }
+func (e *emulator) host() fakehost.Host { return fakehost.New(e.state) }
 
 func addEmulator(root *cobra.Command, o *options) {
 	e := &emulator{}
 	root.PersistentFlags().StringVar(&e.state, "emulator-state", cmp.Or(os.Getenv("GPUZAP_EMULATOR_STATE"), defaultStatePath()),
-		"state file of the fakenvidia emulator ($GPUZAP_EMULATOR_STATE)")
-	o.extraVendors = map[string]func() gpu.Host{"fakenvidia": func() gpu.Host { return e.host() }}
+		"state file of the fakehost emulator ($GPUZAP_EMULATOR_STATE)")
+	o.extraVendors = map[string]func() gpu.Host{"fakehost": func() gpu.Host { return e.host() }}
 	root.AddCommand(newEmulator(o, e))
 }
 
@@ -42,9 +42,9 @@ func newEmulator(o *options, e *emulator) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "emulator",
 		Aliases: []string{"emu"},
-		Short:   "Drive the fakenvidia emulator: GPUs, holders, units and faults",
+		Short:   "Drive the fakehost emulator: GPUs, holders, units and faults",
 		PersistentPreRun: func(*cobra.Command, []string) {
-			o.vendor = "fakenvidia"
+			o.vendor = "fakehost"
 		},
 	}
 	cmd.AddCommand(newEmulatorInit(e), newEmulatorHold(e), newEmulatorRelease(e),
@@ -69,14 +69,14 @@ func newEmulatorInit(e *emulator) *cobra.Command {
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&model, "model", fakenvidia.ModelH100, "GPU model: "+strings.Join(fakenvidia.Models(), ", "))
+	cmd.Flags().StringVar(&model, "model", fakehost.ModelH100, "GPU model: "+strings.Join(fakehost.Models(), ", "))
 	cmd.Flags().IntVar(&gpus, "gpus", 8, "number of GPUs")
 	return cmd
 }
 
 func newEmulatorHold(e *emulator) *cobra.Command {
 	var (
-		p         fakenvidia.Process
+		p         fakehost.Process
 		pod       string
 		podLabels map[string]string
 	)
@@ -140,7 +140,7 @@ func newEmulatorUnit(e *emulator, verb string) *cobra.Command {
 	return &cobra.Command{
 		Use:     verb + " UNIT",
 		Short:   strings.ToUpper(verb[:1]) + verb[1:] + " an emulated systemd unit, as an operator would",
-		Example: "  gpuzap emulator " + verb + " " + fakenvidia.FabricManager,
+		Example: "  gpuzap emulator " + verb + " " + fakehost.FabricManager,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			done := map[bool]string{true: "started", false: "stopped"}
@@ -154,7 +154,7 @@ func newEmulatorUnit(e *emulator, verb string) *cobra.Command {
 }
 
 func newEmulatorFault(e *emulator) *cobra.Command {
-	var f fakenvidia.Fault
+	var f fakehost.Fault
 	cmd := &cobra.Command{
 		Use:   "fault GPU",
 		Short: "Make a GPU unhealthy, broken, or fail its next reset",
@@ -163,7 +163,7 @@ func newEmulatorFault(e *emulator) *cobra.Command {
   gpuzap emulator fault gpu3 --fail-reset`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			if f == (fakenvidia.Fault{}) {
+			if f == (fakehost.Fault{}) {
 				return errors.New("set --unhealthy, --broken or --fail-reset")
 			}
 			emu := e.host()

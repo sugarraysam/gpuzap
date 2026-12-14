@@ -6,7 +6,7 @@ package units
 import (
 	"context"
 
-	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/machine"
+	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/machine"
 )
 
 type Manager struct {

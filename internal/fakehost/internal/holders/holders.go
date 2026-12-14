@@ -7,7 +7,7 @@ import (
 	"slices"
 
 	"github.com/sugarraysam/gpuzap/gpu"
-	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/machine"
+	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/machine"
 )
 
 type Finder struct {
