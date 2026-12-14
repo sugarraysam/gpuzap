@@ -16,6 +16,10 @@ help: ## Show this help
 build: ## Build bin/gpuzap for the host platform
 	CGO_ENABLED=0 $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o $(BIN) ./cmd/gpuzap
 
+.PHONY: build-emulator
+build-emulator: ## Build bin/gpuzap-emulator: the CLI plus the fakenvidia emulator, for development only
+	CGO_ENABLED=0 $(GO) build -tags emulator -trimpath -ldflags '$(LDFLAGS)' -o bin/gpuzap-emulator ./cmd/gpuzap
+
 .PHONY: build-linux
 build-linux: ## Cross-build static linux/amd64 and linux/arm64 binaries into dist/
 	for arch in amd64 arm64; do \
@@ -45,8 +49,9 @@ release: ## Publish the tagged HEAD as a signed GitHub release (CI: release.yml)
 	$(GORELEASER) release --clean --release-notes=$(RELEASE_NOTES)
 
 .PHONY: test
-test: ## Run unit tests with the race detector
+test: ## Run unit tests with the race detector, with and without the emulator build tag
 	$(GO) test -race -shuffle=on -count=1 ./...
+	$(GO) test -race -shuffle=on -count=1 -tags emulator ./internal/cli/...
 
 .PHONY: test-root
 test-root: ## Run the tests that need root (eBPF, systemd) on this Linux host
@@ -76,8 +81,9 @@ fmt: ## Format code (gofumpt + goimports)
 	$(TOOL) golangci-lint fmt
 
 .PHONY: lint
-lint: ## Run golangci-lint, also for linux when the host is not
+lint: ## Run golangci-lint, with and without the emulator build tag, also for linux when the host is not
 	$(TOOL) golangci-lint run
+	$(TOOL) golangci-lint run --build-tags emulator
 	$(call lint-linux)
 
 .PHONY: lint-fix

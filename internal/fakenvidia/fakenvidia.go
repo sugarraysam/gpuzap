@@ -11,13 +11,13 @@ import (
 	"slices"
 
 	"github.com/sugarraysam/gpuzap/gpu"
+	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/containers"
+	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/cordon"
+	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/devices/h100"
+	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/holders"
+	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/machine"
+	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/units"
 	"github.com/sugarraysam/gpuzap/linux/lock"
-	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/containers"
-	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/cordon"
-	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/devices/h100"
-	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/holders"
-	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/machine"
-	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/units"
 	"github.com/sugarraysam/gpuzap/vendors/nvidia"
 )
 

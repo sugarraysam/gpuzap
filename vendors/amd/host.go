@@ -10,7 +10,7 @@ import (
 	"github.com/sugarraysam/gpuzap/linux"
 )
 
-var ErrNotImplemented = errors.New("amd: not implemented yet; use --vendor=fakenvidia")
+var ErrNotImplemented = errors.New("amd: not implemented yet")
 
 func New() linux.Host { return linux.NewHost(devices{}, HolderPolicy()) }
 

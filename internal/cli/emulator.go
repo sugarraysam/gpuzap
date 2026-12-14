@@ -1,16 +1,44 @@
+//go:build emulator
+
 package cli
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/spf13/cobra"
 
-	"github.com/sugarraysam/gpuzap/vendors/fakenvidia"
+	"github.com/sugarraysam/gpuzap/gpu"
+	"github.com/sugarraysam/gpuzap/internal/fakenvidia"
 )
 
-func newEmulator(o *options) *cobra.Command {
+type emulator struct{ state string }
+
+func (e *emulator) host() fakenvidia.Host { return fakenvidia.New(e.state) }
+
+func addEmulator(root *cobra.Command, o *options) {
+	e := &emulator{}
+	root.PersistentFlags().StringVar(&e.state, "emulator-state", cmp.Or(os.Getenv("GPUZAP_EMULATOR_STATE"), defaultStatePath()),
+		"state file of the fakenvidia emulator ($GPUZAP_EMULATOR_STATE)")
+	o.extraVendors = map[string]func() gpu.Host{"fakenvidia": func() gpu.Host { return e.host() }}
+	root.AddCommand(newEmulator(o, e))
+}
+
+func defaultStatePath() string {
+	dir := os.Getenv("XDG_STATE_HOME")
+	if dir == "" {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".local", "state")
+	}
+	return filepath.Join(dir, "gpuzap", "emulator.json")
+}
+
+func newEmulator(o *options, e *emulator) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "emulator",
 		Aliases: []string{"emu"},
@@ -19,14 +47,12 @@ func newEmulator(o *options) *cobra.Command {
 			o.vendor = "fakenvidia"
 		},
 	}
-	cmd.AddCommand(newEmulatorInit(o), newEmulatorHold(o), newEmulatorRelease(o),
-		newEmulatorUnit(o, "start"), newEmulatorUnit(o, "stop"), newEmulatorFault(o))
+	cmd.AddCommand(newEmulatorInit(e), newEmulatorHold(e), newEmulatorRelease(e),
+		newEmulatorUnit(e, "start"), newEmulatorUnit(e, "stop"), newEmulatorFault(e))
 	return cmd
 }
 
-func (o *options) emulator() fakenvidia.Host { return fakenvidia.New(o.emulatorState) }
-
-func newEmulatorInit(o *options) *cobra.Command {
+func newEmulatorInit(e *emulator) *cobra.Command {
 	var (
 		model string
 		gpus  int
@@ -36,10 +62,10 @@ func newEmulatorInit(o *options) *cobra.Command {
 		Short: "Start over with a fresh HGX machine",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := o.emulator().Init(model, gpus); err != nil {
+			if err := e.host().Init(model, gpus); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "emulating %d x %s in %s\n", gpus, model, o.emulatorState)
+			fmt.Fprintf(cmd.OutOrStdout(), "emulating %d x %s in %s\n", gpus, model, e.state)
 			return nil
 		},
 	}
@@ -48,7 +74,7 @@ func newEmulatorInit(o *options) *cobra.Command {
 	return cmd
 }
 
-func newEmulatorHold(o *options) *cobra.Command {
+func newEmulatorHold(e *emulator) *cobra.Command {
 	var (
 		p         fakenvidia.Process
 		pod       string
@@ -68,8 +94,8 @@ func newEmulatorHold(o *options) *cobra.Command {
 					return err
 				}
 			}
-			emu := o.emulator()
-			gpus, err := o.selectGPUs(cmd.Context(), emu, args)
+			emu := e.host()
+			gpus, err := selectGPUs(cmd.Context(), emu, args)
 			if err != nil {
 				return err
 			}
@@ -91,7 +117,7 @@ func newEmulatorHold(o *options) *cobra.Command {
 	return cmd
 }
 
-func newEmulatorRelease(o *options) *cobra.Command {
+func newEmulatorRelease(e *emulator) *cobra.Command {
 	return &cobra.Command{
 		Use:   "release PID",
 		Short: "Stop a process started by hold",
@@ -101,7 +127,7 @@ func newEmulatorRelease(o *options) *cobra.Command {
 			if _, err := fmt.Sscan(args[0], &pid); err != nil {
 				return fmt.Errorf("pid %q: %w", args[0], err)
 			}
-			if err := o.emulator().Release(pid); err != nil {
+			if err := e.host().Release(pid); err != nil {
 				return err
 			}
 			fmt.Fprintf(cmd.OutOrStdout(), "pid %d released\n", pid)
@@ -110,14 +136,14 @@ func newEmulatorRelease(o *options) *cobra.Command {
 	}
 }
 
-func newEmulatorUnit(o *options, verb string) *cobra.Command {
+func newEmulatorUnit(e *emulator, verb string) *cobra.Command {
 	return &cobra.Command{
 		Use:     verb + " UNIT",
 		Short:   strings.ToUpper(verb[:1]) + verb[1:] + " an emulated systemd unit",
 		Example: "  gpuzap emulator " + verb + " " + fakenvidia.FabricManager,
 		Args:    cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
-			emu, ctx := o.emulator(), cmd.Context()
+			emu, ctx := e.host(), cmd.Context()
 			run, done := emu.StartUnit, "started"
 			if verb == "stop" {
 				run, done = emu.StopUnit, "stopped"
@@ -131,7 +157,7 @@ func newEmulatorUnit(o *options, verb string) *cobra.Command {
 	}
 }
 
-func newEmulatorFault(o *options) *cobra.Command {
+func newEmulatorFault(e *emulator) *cobra.Command {
 	var f fakenvidia.Fault
 	cmd := &cobra.Command{
 		Use:   "fault GPU",
@@ -144,8 +170,8 @@ func newEmulatorFault(o *options) *cobra.Command {
 			if f == (fakenvidia.Fault{}) {
 				return errors.New("set --unhealthy, --broken or --fail-reset")
 			}
-			emu := o.emulator()
-			gpus, err := o.selectGPUs(cmd.Context(), emu, args)
+			emu := e.host()
+			gpus, err := selectGPUs(cmd.Context(), emu, args)
 			if err != nil {
 				return err
 			}
@@ -160,4 +186,12 @@ func newEmulatorFault(o *options) *cobra.Command {
 	cmd.Flags().BoolVar(&f.Broken, "broken", false, "fail health checks, even after a reset")
 	cmd.Flags().BoolVar(&f.FailReset, "fail-reset", false, "fail the next reset of this GPU")
 	return cmd
+}
+
+func parsePod(s string, podLabels map[string]string) (*gpu.Pod, error) {
+	parts := strings.Split(s, "/")
+	if len(parts) != 3 || slices.Contains(parts, "") {
+		return nil, fmt.Errorf("pod %q: want NAMESPACE/NAME/CONTAINER", s)
+	}
+	return &gpu.Pod{Namespace: parts[0], Name: parts[1], UID: "uid-" + parts[1], Container: parts[2], Labels: podLabels}, nil
 }

@@ -2,8 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"slices"
-	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -53,12 +51,4 @@ func podString(p *gpu.Pod) string {
 		return "-"
 	}
 	return p.Namespace + "/" + p.Name + "/" + p.Container
-}
-
-func parsePod(s string, podLabels map[string]string) (*gpu.Pod, error) {
-	parts := strings.Split(s, "/")
-	if len(parts) != 3 || slices.Contains(parts, "") {
-		return nil, fmt.Errorf("pod %q: want NAMESPACE/NAME/CONTAINER", s)
-	}
-	return &gpu.Pod{Namespace: parts[0], Name: parts[1], UID: "uid-" + parts[1], Container: parts[2], Labels: podLabels}, nil
 }

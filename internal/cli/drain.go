@@ -17,7 +17,7 @@ func onGPUs(o *options, cmd *cobra.Command, args []string, timeout time.Duration
 	if err != nil {
 		return err
 	}
-	gpus, err := o.selectGPUs(cmd.Context(), h.Host, args)
+	gpus, err := selectGPUs(cmd.Context(), h.Host, args)
 	if err != nil {
 		return err
 	}
