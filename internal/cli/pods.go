@@ -18,7 +18,7 @@ type podFlags struct {
 
 func (p *podFlags) register(cmd *cobra.Command, grace bool) {
 	cmd.Flags().StringVar(&p.evict, "evict-pods", "",
-		"label selector of the pods whose containers holding the GPUs are stopped; every pod when empty. "+
+		"pods whose containers holding the GPUs are stopped: all, or a label selector. Without it, any pod holding them refuses. "+
 			"The kubelet restarts them in place, and they back off until the GPUs are uncordoned")
 	cmd.Flags().StringVar(&p.keep, "keep-pods", "",
 		"label selector of the pods left running; the reset fails while they hold the GPUs. "+
@@ -31,8 +31,11 @@ func (p *podFlags) register(cmd *cobra.Command, grace bool) {
 
 func (p *podFlags) apply(h *drain.Helper) error {
 	var err error
-	h.Pods.Evict = labels.Everything()
-	if p.evict != "" {
+	switch p.evict {
+	case "":
+	case "all":
+		h.Pods.Evict = labels.Everything()
+	default:
 		if h.Pods.Evict, err = labels.Parse(p.evict); err != nil {
 			return fmt.Errorf("--evict-pods: %w", err)
 		}
