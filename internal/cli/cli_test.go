@@ -35,9 +35,14 @@ func TestScenario(t *testing.T) {
 		{args: "emulator release 1002", want: []string{"pid 1002 released"}},
 		{args: "drain gpu2", want: []string{"gpu2 already cordoned", "evicting unit nvidia-dcgm.service", "gpu2 drained"}},
 		{args: "uncordon gpu2", want: []string{"gpu2 uncordoned"}},
-		{args: "reset 0000:02:00.0", want: []string{"gpu1 cordoned", "gpu1 drained", "gpu1 uncordoned", "gpu1 reset", "took ", ": lock ", ", cordon ", ", drain ", ", reset ", ", health ", ", uncordon "}},
+		{args: "reset 0000:02:00.0", wantErr: "gpu1 is not cordoned"},
+		{args: "drain gpu1", want: []string{"gpu1 cordoned", "gpu1 drained"}},
+		{args: "reset 0000:02:00.0", want: []string{"gpu1 reset", "took ", ": lock ", ", reset ", ", health "}},
+		{args: "get gpus", want: []string{"gpu1   Ready,Cordoned"}},
+		{args: "uncordon gpu1", want: []string{"gpu1 uncordoned"}},
 		{args: "emulator fault gpu0 --broken", want: []string{"gpu0 faulted"}},
-		{args: "reset gpu0", want: []string{", health ", " (failed)"}, wantErr: "gpu0 unhealthy after reset: emulated fault (left cordoned)"},
+		{args: "drain gpu0"},
+		{args: "reset gpu0", want: []string{", health ", " (failed)"}, wantErr: "gpu0 unhealthy after reset: emulated fault"},
 		{args: "get gpus", want: []string{"gpu0   NotReady(emulated fault),Cordoned"}},
 		{args: "reset gpu9", wantErr: `no GPU "gpu9"`},
 		{args: "--vendor nvidia get gpus", wantErr: "no NVIDIA driver loaded"},
@@ -55,13 +60,14 @@ func TestPodScenario(t *testing.T) {
 		{args: "drain gpu3 --evict-pods app=inference", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer"},
 		{args: "drain gpu3 --evict-pods app=(", wantErr: "--evict-pods"},
 		{args: "uncordon gpu3", want: []string{"gpu3 uncordoned"}},
-		{args: "reset gpu3 --dry-run", want: []string{
-			"evicting pod ml/trainer-0 container trainer (dry run)", "gpu3 would be reset (dry run)",
-		}},
-		{args: "reset gpu3 --grace-period 1s", want: []string{
+		{args: "drain gpu3 --dry-run", want: []string{"evicting pod ml/trainer-0 container trainer (dry run)"}},
+		{args: "reset gpu3 --dry-run", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer: drain it first"},
+		{args: "drain gpu3 --grace-period 1s", want: []string{
 			"evicting pod ml/trainer-0 container trainer; the kubelet restarts it in place",
-			"evicting unit nvidia-dcgm.service", "gpu3 reset",
+			"evicting unit nvidia-dcgm.service", "gpu3 drained",
 		}},
+		{args: "reset gpu3", want: []string{"gpu3 reset"}},
+		{args: "uncordon gpu3", want: []string{"gpu3 uncordoned"}},
 		{args: "get holders", want: []string{"gpu3   1004   python", "ml/trainer-0/trainer", "gpu5   1003   python"}},
 	})
 }
@@ -73,7 +79,9 @@ func TestDriverContainerScenario(t *testing.T) {
 		{args: "emulator unit stop nvidia-persistenced.service"},
 		{args: "emulator hold gpu3 gpu5 --command nvidia-persistenced " + driver, want: []string{"pid 1002 holds gpu3, gpu5"}},
 		{args: "get holders gpu3", want: []string{"gpu-operator/nvidia-driver-daemonset-x/nvidia-driver   keep"}},
-		{args: "reset gpu3", want: []string{"evicting unit nvidia-dcgm.service", "gpu3 reset"}},
+		{args: "drain gpu3", want: []string{"evicting unit nvidia-dcgm.service", "gpu3 drained"}},
+		{args: "reset gpu3", want: []string{"gpu3 reset"}},
+		{args: "uncordon gpu3", want: []string{"gpu3 uncordoned"}},
 		{args: "emulator hold gpu3 --command nvidia-smi " + driver, want: []string{"pid 1004 holds gpu3"}},
 		{args: "drain gpu3", wantErr: "gpu3 held by pid 1004 (nvidia-smi) in pod gpu-operator/nvidia-driver-daemonset-x container nvidia-driver, which shares its container with nvidia-persistenced"},
 	})

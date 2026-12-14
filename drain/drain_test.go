@@ -46,12 +46,12 @@ func (g grouped) Info() gpu.DeviceInfo {
 	return info
 }
 
-func newEmulator(t *testing.T, model string) *emulator {
+func newEmulator(t *testing.T) *emulator {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "state.json")
 	host := fakenvidia.New(path)
 	e := &emulator{t: t, host: host, view: host, out: &bytes.Buffer{}}
-	require.NoError(t, e.host.Init(model, 8))
+	require.NoError(t, e.host.Init(fakenvidia.ModelH100, 8))
 	return e
 }
 
@@ -106,9 +106,11 @@ func (e *emulator) resets() []int {
 }
 
 func TestReset(t *testing.T) {
+	drained := func(names ...string) func(e *emulator) {
+		return func(e *emulator) { require.NoError(e.t, e.helper().Drain(e.t.Context(), e.gpus(names...), false)) }
+	}
 	tests := []struct {
 		name         string
-		model        string
 		oneGroup     bool
 		setup        func(e *emulator)
 		reset        []string
@@ -119,38 +121,41 @@ func TestReset(t *testing.T) {
 		wantOut      string
 	}{
 		{
-			name:       "h100 resets one GPU, evicts dcgm and keeps persistenced",
-			model:      "h100",
-			reset:      []string{"gpu3"},
-			wantResets: []int{0, 0, 0, 1, 0, 0, 0, 0},
-			wantOut:    "gpu3 cordoned\nevicting unit nvidia-dcgm.service\ngpu3 drained\ngpu3 uncordoned\ngpu3 reset\n",
+			name:         "a drained GPU resets and stays cordoned",
+			setup:        drained("gpu3"),
+			reset:        []string{"gpu3"},
+			wantResets:   []int{0, 0, 0, 1, 0, 0, 0, 0},
+			wantCordoned: []string{"/dev/nvidia3"},
+			wantOut:      "gpu3 reset\n",
 		},
 		{
-			name:       "a workload on another h100 does not block",
-			model:      "h100",
-			setup:      func(e *emulator) { e.workload("gpu5") },
+			name:       "a GPU that is not cordoned refuses",
 			reset:      []string{"gpu3"},
-			wantResets: []int{0, 0, 0, 1, 0, 0, 0, 0},
-		},
-		{
-			name:       "a workload on the GPU refuses and undoes the cordon",
-			model:      "h100",
-			setup:      func(e *emulator) { e.workload("gpu3") },
-			reset:      []string{"gpu3"},
-			wantErr:    "cannot drain: gpu3 held by pid 1002 (python) in container 0123456789ab",
+			wantErr:    "gpu3 is not cordoned",
 			wantResets: []int{0, 0, 0, 0, 0, 0, 0, 0},
 		},
 		{
-			name:       "part of a reset group refuses before changing anything",
-			model:      "h100",
-			oneGroup:   true,
-			reset:      []string{"gpu3"},
-			wantErr:    "cannot reset gpu3 without gpu0, gpu1, gpu2, gpu4, gpu5, gpu6, gpu7: they reset together",
-			wantResets: []int{0, 0, 0, 0, 0, 0, 0, 0},
+			name: "a cordoned GPU still held refuses",
+			setup: func(e *emulator) {
+				e.workload("gpu3")
+				require.NoError(e.t, e.helper().Cordon(e.t.Context(), e.gpus("gpu3")))
+			},
+			reset:        []string{"gpu3"},
+			wantErr:      "cannot reset: gpu3 held by pid 1001 (nv-hostengine) in unit nvidia-dcgm.service; gpu3 held by pid 1002 (python) in container 0123456789ab: drain it first",
+			wantResets:   []int{0, 0, 0, 0, 0, 0, 0, 0},
+			wantCordoned: []string{"/dev/nvidia3"},
+		},
+		{
+			name:         "part of a reset group refuses before changing anything",
+			oneGroup:     true,
+			setup:        drained("gpu3"),
+			reset:        []string{"gpu3"},
+			wantErr:      "cannot reset gpu3 without gpu0, gpu1, gpu2, gpu4, gpu5, gpu6, gpu7: they reset together",
+			wantResets:   []int{0, 0, 0, 0, 0, 0, 0, 0},
+			wantCordoned: []string{"/dev/nvidia3"},
 		},
 		{
 			name:       "dry run of part of a reset group refuses too",
-			model:      "h100",
 			oneGroup:   true,
 			reset:      []string{"gpu3"},
 			dryRun:     true,
@@ -158,74 +163,58 @@ func TestReset(t *testing.T) {
 			wantResets: []int{0, 0, 0, 0, 0, 0, 0, 0},
 		},
 		{
-			name:       "a whole reset group resets once",
-			model:      "h100",
-			oneGroup:   true,
-			reset:      []string{"all"},
-			wantResets: []int{1, 0, 0, 0, 0, 0, 0, 0},
+			name:         "a whole reset group resets once",
+			oneGroup:     true,
+			setup:        drained("all"),
+			reset:        []string{"all"},
+			wantResets:   []int{1, 0, 0, 0, 0, 0, 0, 0},
+			wantCordoned: []string{"/dev/nvidia0", "/dev/nvidia1", "/dev/nvidia2", "/dev/nvidia3", "/dev/nvidia4", "/dev/nvidia5", "/dev/nvidia6", "/dev/nvidia7"},
 		},
 		{
-			name:       "a workload on any GPU of the reset group refuses",
-			model:      "h100",
-			oneGroup:   true,
-			setup:      func(e *emulator) { e.workload("gpu5") },
-			reset:      []string{"all"},
-			wantErr:    "gpu5 held by pid",
-			wantResets: []int{0, 0, 0, 0, 0, 0, 0, 0},
-		},
-		{
-			name:  "a failed reset leaves the GPU cordoned",
-			model: "h100",
+			name: "a failed reset says so",
 			setup: func(e *emulator) {
 				require.NoError(e.t, e.host.Inject(e.gpus("gpu3")[0], fakenvidia.Fault{FailReset: true}))
+				drained("gpu3")(e)
 			},
 			reset:        []string{"gpu3"},
-			wantErr:      "reset gpu3: gpu3: GPU reset failed (left cordoned)",
+			wantErr:      "reset gpu3: gpu3: GPU reset failed",
 			wantResets:   []int{0, 0, 0, 0, 0, 0, 0, 0},
 			wantCordoned: []string{"/dev/nvidia3"},
 		},
 		{
-			name:  "a GPU still unhealthy after the reset stays cordoned",
-			model: "h100",
+			name: "a GPU still unhealthy after the reset says so",
 			setup: func(e *emulator) {
 				require.NoError(e.t, e.host.Inject(e.gpus("gpu3")[0], fakenvidia.Fault{Broken: true}))
+				drained("gpu3")(e)
 			},
 			reset:        []string{"gpu3"},
-			wantErr:      "gpu3 unhealthy after reset: emulated fault (left cordoned)",
+			wantErr:      "gpu3 unhealthy after reset: emulated fault",
 			wantResets:   []int{0, 0, 0, 1, 0, 0, 0, 0},
 			wantCordoned: []string{"/dev/nvidia3"},
 		},
 		{
-			name:  "a GPU healthy after the reset is uncordoned",
-			model: "h100",
+			name: "a reset clears an unhealthy GPU",
 			setup: func(e *emulator) {
 				require.NoError(e.t, e.host.Inject(e.gpus("gpu3")[0], fakenvidia.Fault{Unhealthy: true}))
-			},
-			reset:      []string{"gpu3"},
-			wantResets: []int{0, 0, 0, 1, 0, 0, 0, 0},
-		},
-		{
-			name:  "a GPU cordoned before the reset stays cordoned",
-			model: "h100",
-			setup: func(e *emulator) {
-				require.NoError(e.t, e.helper().Cordon(e.t.Context(), e.gpus("gpu3")))
+				drained("gpu3")(e)
 			},
 			reset:        []string{"gpu3"},
 			wantResets:   []int{0, 0, 0, 1, 0, 0, 0, 0},
 			wantCordoned: []string{"/dev/nvidia3"},
 		},
 		{
-			name:       "dry run changes nothing",
-			model:      "h100",
-			reset:      []string{"gpu3"},
-			dryRun:     true,
-			wantResets: []int{0, 0, 0, 0, 0, 0, 0, 0},
-			wantOut:    "evicting unit nvidia-dcgm.service (dry run)\ngpu3 would be reset (dry run)\n",
+			name:         "dry run changes nothing",
+			setup:        drained("gpu3"),
+			reset:        []string{"gpu3"},
+			dryRun:       true,
+			wantResets:   []int{0, 0, 0, 0, 0, 0, 0, 0},
+			wantCordoned: []string{"/dev/nvidia3"},
+			wantOut:      "gpu3 would be reset (dry run)\n",
 		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEmulator(t, tt.model)
+			e := newEmulator(t)
 			if tt.oneGroup {
 				e.view = oneGroup{e.host}
 			}
@@ -243,15 +232,14 @@ func TestReset(t *testing.T) {
 			require.Equal(t, tt.wantResets, e.resets())
 			require.ElementsMatch(t, tt.wantCordoned, e.cordoned())
 			if tt.wantOut != "" {
-				require.Contains(t, e.out.String(), tt.wantOut)
+				require.Equal(t, tt.wantOut, e.out.String())
 			}
-			require.True(t, e.dcgmActive(), "dcgm runs again")
 		})
 	}
 }
 
 func TestDrainThenUncordon(t *testing.T) {
-	e := newEmulator(t, "h100")
+	e := newEmulator(t)
 	ctx := t.Context()
 	h := e.helper()
 
@@ -280,7 +268,7 @@ func TestUncordonStartsOnlyUnitsGpuzapStopped(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEmulator(t, "h100")
+			e := newEmulator(t)
 			h := e.helper()
 			if tt.operatorStop {
 				require.NoError(t, e.host.SetUnit(fakenvidia.DCGM, false))
@@ -296,23 +284,28 @@ func TestUncordonStartsOnlyUnitsGpuzapStopped(t *testing.T) {
 
 func TestRunsWaitForTheHostLock(t *testing.T) {
 	tests := []struct {
-		name string
-		run  func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error
+		name    string
+		drained bool
+		run     func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error
 	}{
 		{name: "cordon", run: func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error { return h.Cordon(ctx, gpus) }},
 		{name: "drain", run: func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error { return h.Drain(ctx, gpus, false) }},
-		{name: "reset", run: func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error { return h.Reset(ctx, gpus, false) }},
+		{name: "reset", drained: true, run: func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error { return h.Reset(ctx, gpus, false) }},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEmulator(t, "h100")
+			e := newEmulator(t)
+			if tt.drained {
+				require.NoError(t, e.helper().Drain(t.Context(), e.gpus("gpu3"), false))
+			}
+			before := e.cordoned()
 			unlock, err := e.host.Lock(t.Context())
 			require.NoError(t, err)
 
 			ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
 			defer cancel()
 			require.ErrorIs(t, tt.run(ctx, e.helper(), e.gpus("gpu3")), context.DeadlineExceeded)
-			require.Empty(t, e.cordoned(), "nothing changes while another run holds the lock")
+			require.Equal(t, before, e.cordoned(), "nothing changes while another run holds the lock")
 			require.Equal(t, []int{0, 0, 0, 0, 0, 0, 0, 0}, e.resets())
 
 			require.NoError(t, unlock())
@@ -356,7 +349,7 @@ func TestLockTimeout(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEmulator(t, "h100")
+			e := newEmulator(t)
 			if tt.releaseIn > 0 {
 				unlock, err := e.host.Lock(t.Context())
 				require.NoError(t, err)
@@ -396,9 +389,10 @@ func TestCordonsWhenTheRunEnds(t *testing.T) {
 			wantCordoned: []string{"/dev/nvidia3"},
 		},
 		{
-			name: "a failed reset leaves its cordons",
+			name: "a failed reset leaves the drain's cordon",
 			run: func(ctx context.Context, e *emulator, h drain.Helper) error {
 				require.NoError(t, e.host.Inject(e.gpus("gpu3")[0], fakenvidia.Fault{FailReset: true}))
+				require.NoError(t, h.Drain(ctx, e.gpus("gpu3"), false))
 				return h.Reset(ctx, e.gpus("gpu3"), false)
 			},
 			wantErr:      "GPU reset failed",
@@ -413,7 +407,7 @@ func TestCordonsWhenTheRunEnds(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEmulator(t, "h100")
+			e := newEmulator(t)
 			h := e.helper()
 			h.Lease = lease
 
@@ -427,34 +421,6 @@ func TestCordonsWhenTheRunEnds(t *testing.T) {
 			require.Equal(t, tt.wantCordoned, e.cordoned())
 		})
 	}
-}
-
-// slowReset is a host whose resets take a while and check, at the end, that
-// the device is still cordoned.
-type slowReset struct {
-	fakenvidia.Host
-	took        time.Duration
-	stillClosed *bool
-}
-
-func (h slowReset) Devices(ctx context.Context) ([]gpu.Device, error) {
-	all, err := h.Host.Devices(ctx)
-	for i, d := range all {
-		all[i] = slowDevice{Device: d, host: h}
-	}
-	return all, err
-}
-
-type slowDevice struct {
-	gpu.Device
-	host slowReset
-}
-
-func (d slowDevice) Reset(ctx context.Context) error {
-	time.Sleep(d.host.took)
-	cordoned, err := d.host.Cordoned(ctx, d.Info().File)
-	*d.host.stillClosed = cordoned
-	return errors.Join(err, d.Device.Reset(ctx))
 }
 
 // noGroup is a host whose vendor does not know any GPU's reset group.
@@ -479,7 +445,7 @@ func (g ungrouped) Info() gpu.DeviceInfo {
 func TestResetRefusesAnUnknownResetGroup(t *testing.T) {
 	for _, dryRun := range []bool{false, true} {
 		t.Run(fmt.Sprintf("dry run %v", dryRun), func(t *testing.T) {
-			e := newEmulator(t, "h100")
+			e := newEmulator(t)
 			e.view = noGroup{e.host}
 
 			err := e.helper().Reset(t.Context(), e.gpus("gpu3"), dryRun)
@@ -492,26 +458,13 @@ func TestResetRefusesAnUnknownResetGroup(t *testing.T) {
 	}
 }
 
-func TestResetRenewsItsLease(t *testing.T) {
-	e := newEmulator(t, "h100")
-	var stillClosed bool
-	e.view = slowReset{Host: e.host, took: 600 * time.Millisecond, stillClosed: &stillClosed}
-	h := e.helper()
-	// Long enough that the emulator's fsync'd state writes never stall a renewal past it.
-	h.Lease = 300 * time.Millisecond
-
-	require.NoError(t, h.Reset(t.Context(), e.gpus("gpu3"), false))
-	require.True(t, stillClosed, "the cordon held through a reset longer than its lease")
-	require.Empty(t, e.cordoned())
-}
-
 // stuckUnits is a host whose units ignore a stop.
 type stuckUnits struct{ fakenvidia.Host }
 
 func (stuckUnits) StopUnit(context.Context, string) error { return nil }
 
 func TestDrainTimesOut(t *testing.T) {
-	e := newEmulator(t, "h100")
+	e := newEmulator(t)
 	h := e.helper()
 	h.Host = stuckUnits{e.host}
 	h.Timeout = 20 * time.Millisecond
@@ -521,7 +474,7 @@ func TestDrainTimesOut(t *testing.T) {
 }
 
 func TestSelect(t *testing.T) {
-	e := newEmulator(t, "h100")
+	e := newEmulator(t)
 	all := e.gpus("all")
 	tests := []struct {
 		args    []string
@@ -588,10 +541,11 @@ func (w watched) Health(ctx context.Context) error {
 }
 
 func TestResetRunsExemptFromTheCordon(t *testing.T) {
-	e := newEmulator(t, "h100")
+	e := newEmulator(t)
 	var seen []bool
 	host := &exemptions{Host: e.host, seen: &seen}
 	e.view = host
+	require.NoError(t, e.helper().Drain(t.Context(), e.gpus("gpu3"), false))
 
 	require.NoError(t, e.helper().Reset(t.Context(), e.gpus("gpu3"), false))
 	require.Equal(t, []bool{true, true}, seen, "reset and health check run exempt")
@@ -651,39 +605,33 @@ func TestInterrupted(t *testing.T) {
 		reset        bool
 		wantErr      string
 		wantCordoned []string
-		wantDCGM     bool
 	}{
-		{
-			name:     "a reset interrupted while a pod stops reopens the GPU and restarts DCGM",
-			host:     func(h fakenvidia.Host) gpu.Host { return stuckContainers{h} },
-			reset:    true,
-			wantErr:  "interrupted waiting for gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer",
-			wantDCGM: true,
-		},
-		{
-			name:         "a reset interrupted mid-reset leaves the GPU cordoned and restarts DCGM",
-			host:         func(h fakenvidia.Host) gpu.Host { return hungReset{h} },
-			reset:        true,
-			wantErr:      "reset gpu3: context canceled (left cordoned)",
-			wantCordoned: []string{"/dev/nvidia3"},
-			wantDCGM:     true,
-		},
 		{
 			name:         "an interrupted drain leaves the GPU cordoned",
 			host:         func(h fakenvidia.Host) gpu.Host { return stuckContainers{h} },
 			wantErr:      "interrupted waiting for gpu3",
 			wantCordoned: []string{"/dev/nvidia3"},
 		},
+		{
+			name:         "an interrupted reset leaves the GPU cordoned",
+			host:         func(h fakenvidia.Host) gpu.Host { return hungReset{h} },
+			reset:        true,
+			wantErr:      "reset gpu3: context canceled",
+			wantCordoned: []string{"/dev/nvidia3"},
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			e := newEmulator(t, "h100")
+			e := newEmulator(t)
 			e.runPod(pod("ml", "trainer-0", "trainer"), "gpu3")
 			e.view = honorsCtx{tt.host(e.host)}
 			h := e.helper()
 			h.Pods = drain.PodPolicy{Evict: labels.Everything()}
 			h.Lease = 30 * time.Millisecond
+			if tt.reset {
+				require.NoError(t, h.Drain(t.Context(), e.gpus("gpu3"), false))
+			}
 			ctx, cancel := context.WithCancel(t.Context())
 			time.AfterFunc(100*time.Millisecond, cancel)
 
@@ -696,7 +644,6 @@ func TestInterrupted(t *testing.T) {
 			require.ErrorContains(t, err, tt.wantErr)
 			time.Sleep(2 * h.Lease)
 			require.Equal(t, tt.wantCordoned, e.cordoned(), "a cordon left behind is permanent, not leased")
-			require.Equal(t, tt.wantDCGM, e.dcgmActive())
 		})
 	}
 }
@@ -711,14 +658,16 @@ func TestObserver(t *testing.T) {
 	}{
 		{
 			name: "reset",
-			op:   func(h drain.Helper, ctx context.Context, g []gpu.Device) error { return h.Reset(ctx, g, false) },
-			want: []string{"lock", "cordon gpu3", "drain gpu3", "reset gpu3", "health gpu3", "uncordon gpu3"},
+			op: func(h drain.Helper, ctx context.Context, g []gpu.Device) error {
+				return errors.Join(h.Drain(ctx, g, false), h.Reset(ctx, g, false))
+			},
+			want: []string{"lock", "cordon gpu3", "drain gpu3", "lock", "reset gpu3", "health gpu3"},
 		},
 		{
-			name:     "a reset a workload refuses",
+			name:     "a reset of a GPU not drained",
 			workload: true,
 			op:       func(h drain.Helper, ctx context.Context, g []gpu.Device) error { return h.Reset(ctx, g, false) },
-			want:     []string{"lock", "cordon gpu3", "drain gpu3 failed", "uncordon gpu3"},
+			want:     []string{"lock"},
 		},
 		{
 			name: "drain",
@@ -727,7 +676,7 @@ func TestObserver(t *testing.T) {
 		},
 		{
 			name: "a dry run takes no phase",
-			op:   func(h drain.Helper, ctx context.Context, g []gpu.Device) error { return h.Reset(ctx, g, true) },
+			op:   func(h drain.Helper, ctx context.Context, g []gpu.Device) error { return h.Drain(ctx, g, true) },
 		},
 		{
 			name: "uncordon",
@@ -738,7 +687,7 @@ func TestObserver(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
-			e := newEmulator(t, "h100")
+			e := newEmulator(t)
 			if tt.workload {
 				e.workload("gpu3")
 			}
