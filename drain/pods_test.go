@@ -158,7 +158,7 @@ func TestDrainPods(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEmulator(t, "h100")
+			e := newEmulator(t)
 			tt.setup(e)
 			e.out.Reset()
 			h := e.helper()
@@ -183,14 +183,16 @@ func TestDrainPods(t *testing.T) {
 	}
 }
 
-func TestResetRestartsEvictedPodsAfterTheUncordon(t *testing.T) {
-	e := newEmulator(t, "h100")
+func TestDrainResetUncordonRestartsOnlyTheEvictedPod(t *testing.T) {
+	e := newEmulator(t)
 	e.runPod(pod("ml", "trainer-0", "trainer"), "gpu3")
 	e.runPod(pod("serving", "inference-0", "server"), "gpu5")
 	h := e.helper()
 	h.Pods = drain.PodPolicy{Evict: labels.Everything()}
 
+	require.NoError(t, h.Drain(t.Context(), e.gpus("gpu3"), false))
 	require.NoError(t, h.Reset(t.Context(), e.gpus("gpu3"), false))
+	require.NoError(t, h.Uncordon(t.Context(), e.gpus("gpu3")))
 	require.Equal(t, []int{0, 0, 0, 1, 0, 0, 0, 0}, e.resets())
 	require.Equal(t, []string{"ml/trainer-0/trainer@gpu3", "serving/inference-0/server@gpu5"}, e.pods())
 	require.Empty(t, e.crashLooping())
@@ -224,7 +226,7 @@ func TestStopUsesThePodsGracePeriod(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := newEmulator(t, "h100")
+			e := newEmulator(t)
 			p := pod("ml", "trainer-0", "trainer")
 			p.GracePeriod = tt.podGrace
 			e.runPod(p, "gpu3")

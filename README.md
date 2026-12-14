@@ -10,10 +10,10 @@ drains nodes.
 |---|---|
 | Node | GPU (`gpu.Device`) |
 | Pod on a node | process holding `/dev/nvidiaN` (`gpu.Holder`) |
-| `cordon` | new opens of the GPU fail with `EBUSY` (an eBPF cgroup device program); gpuzap's own reset is exempt. The cordons a drain or reset takes are leased while it runs, so a gpuzap that dies fails open |
+| `cordon` | new opens of the GPU fail with `EBUSY` (an eBPF cgroup device program); gpuzap's own reset is exempt. The cordons a drain takes are leased while it runs, so a gpuzap that dies fails open |
 | `drain` | cordon, stop the systemd units and the Kubernetes containers that hold the GPU, keep the vendor's daemons, refuse if anything else holds it |
 | `uncordon` | reopen the GPU and restart the stopped units; the kubelet restarts the stopped containers |
-| — | `reset`: drain the GPUs, reset them, check health, uncordon. It acts on exactly the GPUs named: when a GPU resets together with one not named, it refuses before changing anything |
+| — | `reset`: reset drained GPUs and check their health; they stay cordoned until `uncordon`. It refuses, changing nothing, a GPU that is not drained, or one that resets together with a GPU not named |
 
 ## Install
 
@@ -45,9 +45,15 @@ gpuzap get gpus                    # each GPU: state, model, PCI address, reset 
 gpuzap get holders gpu3            # who holds gpu3, and what a drain does with each
 gpuzap cordon gpu3                 # new opens of gpu3 fail; running workloads keep it
 gpuzap drain gpu3                  # also stop what holds it; refuse if anything else does
-gpuzap reset gpu3 --dry-run        # what a reset would stop
-gpuzap reset gpu3                  # drain, reset, check health, uncordon
-gpuzap uncordon gpu3
+gpuzap reset gpu3                  # reset and check health; gpu3 stays cordoned
+gpuzap uncordon gpu3               # reopen gpu3 and start the units the drain stopped
+```
+
+Each command does one thing and refuses when it cannot, so a script chains
+them and decides what to do on failure:
+
+```bash
+gpuzap drain gpu3 && gpuzap reset gpu3 && gpuzap uncordon gpu3
 ```
 
 `all` stands for every GPU, and a GPU can be named by its name, UUID or PCI
@@ -57,14 +63,14 @@ cordoned and drained, but never reset.
 
 ## Kubernetes pods
 
-A GPU on a Kubernetes node is held by containers of pods. `drain` and
-`reset` stop every container holding the GPU, through the node's container
+A GPU on a Kubernetes node is held by containers of pods. `drain` stops
+every container holding the GPU, through the node's container
 runtime (containerd or CRI-O, over the CRI socket `crictl` uses), and never
 touch a pod on another GPU:
 
 ```bash
 gpuzap get holders gpu3            # pod ml/trainer-0 container trainer: evict
-gpuzap reset gpu3                  # ml/trainer-1 on gpu5 keeps running
+gpuzap drain gpu3                  # ml/trainer-1 on gpu5 keeps running
 ```
 
 gpuzap stops the container; it does not evict or delete the pod. The pod
@@ -91,16 +97,16 @@ instead.
 
 ## When a run fails or is interrupted
 
-`drain` and `reset` stop on SIGINT, SIGTERM or SIGHUP and put the host back
-before they exit. A reset interrupted before it reaches the GPU reopens it and
-starts the units it stopped. A reset interrupted during the reset itself
-leaves the GPU cordoned, because the GPU's state is then unknown. A second
-signal exits at once, without cleaning up.
+`drain` and `reset` stop on SIGINT, SIGTERM or SIGHUP, and either leaves the
+GPUs cordoned: an interrupted drain keeps stopped what it stopped, and a GPU
+whose reset was interrupted is in an unknown state. `gpuzap uncordon`
+reopens them and starts the units gpuzap stopped. A second signal exits at
+once.
 
-A run killed outright (SIGKILL, the OOM killer) cannot clean up. Its leased
-cordons lapse within 15 seconds, but the units it stopped stay stopped.
-`gpuzap uncordon all` reopens every GPU and starts those units again, and so
-does a reboot.
+A drain killed outright (SIGKILL, the OOM killer) cannot settle its cordons.
+They are leased and lapse within 15 seconds, but the units it stopped stay
+stopped: `gpuzap uncordon all` starts them again, and so does a reboot.
+`uncordon` never starts a unit gpuzap did not stop.
 
 ## Requirements
 

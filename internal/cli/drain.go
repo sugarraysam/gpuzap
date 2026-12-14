@@ -77,26 +77,22 @@ func newDrain(o *options) *cobra.Command {
 }
 
 func newReset(o *options) *cobra.Command {
-	var (
-		dryRun  bool
-		timeout time.Duration
-		pods    podFlags
-	)
+	var dryRun bool
 	cmd := &cobra.Command{
 		Use:   "reset GPU... | all",
-		Short: "Drain the GPUs, reset them, check health, uncordon; refuse to reset part of a reset group",
+		Short: "Reset drained GPUs and check their health; they stay cordoned until uncordon",
+		Long: `Reset resets the GPUs and checks their health. Each GPU must be cordoned and
+held by nothing but the vendor's daemons, as drain leaves it; otherwise reset
+refuses and changes nothing. The GPUs stay cordoned, so a failed reset never
+reopens a broken GPU: uncordon them once you are done.`,
+		Example: "  gpuzap drain gpu3 && gpuzap reset gpu3 && gpuzap uncordon gpu3",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return onGPUs(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
-				if err := pods.apply(&h); err != nil {
-					return err
-				}
+			return onGPUs(o, cmd, args, 0, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
 				defer timeRun(&h).print(cmd.OutOrStdout())
 				return h.Reset(cmd.Context(), gpus, dryRun)
 			})
 		},
 	}
-	pods.register(cmd, true)
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print what would happen and change nothing")
-	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "how long to wait for holders to let go")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "check the GPUs could be reset, and change nothing")
 	return cmd
 }

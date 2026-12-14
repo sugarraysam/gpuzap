@@ -29,7 +29,7 @@ func restore(ctx context.Context, fn func(context.Context) error) error {
 	return fn(ctx)
 }
 
-// DefaultLease is how long the cordons a Drain or Reset takes outlive a run
+// DefaultLease is how long the cordons a Drain takes outlive a run
 // that dies before it finishes.
 const DefaultLease = 15 * time.Second
 
@@ -39,8 +39,8 @@ type Helper struct {
 	// Timeout bounds how long Drain waits for evicted holders to let go.
 	Timeout      time.Duration
 	PollInterval time.Duration
-	// Lease overrides DefaultLease. A running Drain or Reset renews its
-	// cordons every third of it; when the run ends they become permanent or go.
+	// Lease overrides DefaultLease. A running Drain renews its
+	// cordons every third of it; when the run ends they become permanent.
 	Lease time.Duration
 	// Pods picks the Kubernetes containers a drain stops or leaves.
 	Pods PodPolicy
@@ -72,7 +72,8 @@ func (f PhaseFunc) StartPhase(ctx context.Context, phase Phase, devices []gpu.De
 	return f(ctx, phase, devices)
 }
 
-// Phase is one step of a run. A reset takes them all, in this order.
+// Phase is one step of a run: a drain takes lock, cordon and drain; a reset
+// takes lock, reset and health; an uncordon takes lock and uncordon.
 type Phase string
 
 const (
@@ -427,13 +428,10 @@ func podName(p gpu.Pod) string {
 	return "pod " + p.Namespace + "/" + p.Name + " container " + p.Container
 }
 
-// Reset drains the devices, resets them, checks health and uncordons what
-// this reset cordoned. It acts on exactly the devices given: when one shares
-// a reset group with a device not given, it refuses with ErrPartialResetGroup
-// before changing anything. A refusal
-// before the reset undoes the cordons; a failure after it leaves them, so
-// nothing lands on a GPU in an unknown state. Only a run that dies midway
-// lets its cordons lapse.
+// Reset resets the devices and checks their health. Each device must be
+// cordoned and held by nothing but the vendor's daemons, as Drain leaves it;
+// otherwise Reset refuses before touching anything. The devices stay
+// cordoned whatever happens, until Uncordon.
 func (h Helper) Reset(ctx context.Context, devices []gpu.Device, dryRun bool) error {
 	if dryRun {
 		return h.reset(ctx, devices, true)
@@ -454,31 +452,47 @@ func (h Helper) reset(ctx context.Context, devices []gpu.Device, dryRun bool) er
 	if left := outside(all, devices); len(left) > 0 {
 		return fmt.Errorf("cannot reset %s without %s: %w", names(devices), names(left), ErrPartialResetGroup)
 	}
+	if err := h.ready(ctx, devices); err != nil {
+		return err
+	}
 	if dryRun {
-		if err := h.evict(ctx, devices, true); err != nil {
-			return err
-		}
 		h.printf("%s would be reset (dry run)\n", names(devices))
 		return nil
 	}
-
-	ours, settle, err := h.leased(ctx, devices)
-	if err == nil {
-		err = h.drain(ctx, devices)
-	}
-	reopen := func(ctx context.Context) error { return errors.Join(settle(ctx, false), h.uncordon(ctx, ours)) }
-	if err != nil {
-		return errors.Join(err, restore(ctx, reopen))
-	}
 	if err := h.resetAndCheck(ctx, devices); err != nil {
-		return errors.Join(fmt.Errorf("%w (left cordoned)", err), restore(ctx, func(ctx context.Context) error {
-			return errors.Join(settle(ctx, true), h.startUnits(ctx))
-		}))
-	}
-	if err := restore(ctx, reopen); err != nil {
 		return err
 	}
 	h.printf("%s reset\n", names(devices))
+	return nil
+}
+
+// ErrNotDrained is the error Reset returns when a device is not cordoned, or
+// something other than the vendor's daemons holds it.
+var ErrNotDrained = errors.New("drain it first")
+
+func (h Helper) ready(ctx context.Context, devices []gpu.Device) error {
+	var problems []string
+	for _, d := range devices {
+		cordoned, err := h.Host.Cordoned(ctx, d.Info().File)
+		if err != nil {
+			return err
+		}
+		if !cordoned {
+			problems = append(problems, d.Info().Name+" is not cordoned")
+		}
+	}
+	holders, err := h.Host.Holders(ctx, files(devices))
+	if err != nil {
+		return err
+	}
+	for _, holder := range holders {
+		if h.Classify(holder) != Keep {
+			problems = append(problems, describe(devices, holder))
+		}
+	}
+	if len(problems) > 0 {
+		return fmt.Errorf("cannot reset: %s: %w", strings.Join(problems, "; "), ErrNotDrained)
+	}
 	return nil
 }
 
