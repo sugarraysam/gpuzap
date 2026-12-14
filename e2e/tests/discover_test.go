@@ -1,0 +1,66 @@
+//go:build e2e
+
+package tests
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
+)
+
+// nvidiaModels is what each model a profile names looks like on a real host.
+var nvidiaModels = map[string]struct {
+	pciDevice string
+	name      string
+}{
+	"h100-sxm5-80gb": {pciDevice: "0x2330", name: "NVIDIA H100 80GB HBM3"},
+	"h200-sxm-141gb": {pciDevice: "0x2335", name: "NVIDIA H200"},
+}
+
+func TestDiscover(t *testing.T) {
+	require.Equal(t, "nvidia", profile.Vendor)
+	model, ok := nvidiaModels[profile.Model]
+	require.True(t, ok, "no expectations for model %q", profile.Model)
+
+	for _, args := range []string{"get gpus", "--vendor nvidia get gpus"} {
+		t.Run(args, func(t *testing.T) {
+			gpus := rows(t, mustGpuzap(t, strings.Fields(args)...))
+			require.Len(t, gpus, profile.GPUs)
+			for i, g := range gpus {
+				require.Equal(t, fmt.Sprintf("gpu%d", i), g["NAME"])
+				require.Equal(t, "Ready", g["STATUS"])
+				require.Equal(t, model.name, g["MODEL"])
+				require.Equal(t, g["PCI ADDRESS"], g["RESET GROUP"], "Hopper resets one GPU alone")
+				sysfs := "/sys/bus/pci/devices/" + g["PCI ADDRESS"]
+				require.Equal(t, "0x10de", readTrim(t, filepath.Join(sysfs, "vendor")))
+				require.Equal(t, model.pciDevice, readTrim(t, filepath.Join(sysfs, "device")))
+			}
+		})
+	}
+
+	files := map[string]uint32{"/dev/nvidiactl": 255}
+	for i := range profile.GPUs {
+		files[fmt.Sprintf("/dev/nvidia%d", i)] = uint32(i)
+	}
+	for path, minor := range files {
+		t.Run(path, func(t *testing.T) {
+			var st unix.Stat_t
+			require.NoError(t, unix.Stat(path, &st))
+			require.Equal(t, uint32(unix.S_IFCHR), st.Mode&unix.S_IFMT)
+			require.Equal(t, uint32(195), unix.Major(st.Rdev))
+			require.Equal(t, minor, unix.Minor(st.Rdev))
+		})
+	}
+}
+
+func readTrim(t *testing.T, path string) string {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return strings.TrimSpace(string(data))
+}

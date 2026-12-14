@@ -1,0 +1,42 @@
+#!/bin/sh
+# nvidia-smi for the fake_nvidia module: only the two calls gpuzap makes
+# (vendors/nvidia ASSUMPTIONS.md N4, N6).
+set -eu
+
+id='' action=''
+while [ $# -gt 0 ]; do
+	case $1 in
+	-i) id=$2; shift ;;
+	--gpu-reset | -r) action=reset ;;
+	--query-gpu=uuid) action=uuid ;;
+	--format=csv,noheader) ;;
+	*) echo "fake nvidia-smi: unsupported argument $1" >&2; exit 2 ;;
+	esac
+	shift
+done
+
+for dir in /proc/driver/nvidia/gpus/*; do
+	bdf=${dir##*/}
+	uuid=$(sed -n 's/^GPU UUID:[[:space:]]*//p' "$dir/information")
+	minor=$(sed -n 's/^Device Minor:[[:space:]]*//p' "$dir/information")
+	[ "$id" = "$bdf" ] || [ "$id" = "$uuid" ] || continue
+	case $action in
+	reset)
+		if ! echo 1 2>/dev/null >"/proc/fake_nvidia/$minor/reset"; then
+			echo "GPU $bdf: In use by another client" >&2
+			exit 255
+		fi
+		echo "GPU $bdf was successfully reset."
+		;;
+	uuid)
+		if [ "$(cat "/proc/fake_nvidia/$minor/health")" != ok ]; then
+			echo "Unable to determine the device handle for GPU $bdf: Unknown Error" >&2
+			exit 15
+		fi
+		echo "$uuid"
+		;;
+	esac
+	exit 0
+done
+echo "No devices were found matching $id" >&2
+exit 6

@@ -1,0 +1,58 @@
+---
+- name: Look up the model
+  ansible.builtin.set_fact:
+    fake_nvidia_model: "{{ fake_nvidia_models[profile.model] }}"
+
+- name: Keep nouveau off the fake GPUs
+  ansible.builtin.copy:
+    content: "blacklist nouveau\n"
+    dest: /etc/modprobe.d/gpuzap-e2e.conf
+    mode: "0644"
+
+- name: Install what builds the module
+  ansible.builtin.apt:
+    name:
+      - gcc
+      - make
+      - linux-headers-{{ ansible_kernel }}
+    update_cache: true
+    cache_valid_time: 3600
+    lock_timeout: 600
+
+- name: Copy the module source
+  ansible.builtin.copy:
+    src: kmod/
+    dest: /usr/src/fake_nvidia/
+    mode: "0644"
+  register: fake_nvidia_src
+
+- name: Build the module
+  ansible.builtin.command: make -C /lib/modules/{{ ansible_kernel }}/build M=/usr/src/fake_nvidia modules
+  when: fake_nvidia_src.changed
+  changed_when: true
+
+- name: Check whether the module is loaded
+  ansible.builtin.stat:
+    path: /proc/fake_nvidia
+  register: fake_nvidia_loaded
+
+- name: Load the module as {{ profile.gpus }} x {{ fake_nvidia_model.name }}
+  ansible.builtin.command:
+    argv:
+      - insmod
+      - /usr/src/fake_nvidia/fake_nvidia.ko
+      - device={{ fake_nvidia_model.pci_device }}
+      - name="{{ fake_nvidia_model.name }}"
+      - gpus={{ profile.gpus }}
+  when: not fake_nvidia_loaded.stat.exists
+  changed_when: true
+
+- name: Wait for udev to make the device files
+  ansible.builtin.wait_for:
+    path: /dev/nvidia{{ profile.gpus | int - 1 }}
+
+- name: Install the nvidia-smi shim
+  ansible.builtin.copy:
+    src: nvidia-smi
+    dest: /usr/bin/nvidia-smi
+    mode: "0755"

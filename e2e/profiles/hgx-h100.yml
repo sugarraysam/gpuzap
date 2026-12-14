@@ -1,0 +1,7 @@
+---
+# An HGX H100 SXM5 host: eight GPUs under the NVIDIA driver.
+profile:
+  vendor: nvidia
+  model: h100-sxm5-80gb
+  gpus: 8
+  roles: []

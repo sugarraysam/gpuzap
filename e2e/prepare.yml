@@ -27,3 +27,10 @@
       ansible.builtin.include_role:
         name: fake_{{ profile.vendor }}
       when: profile.vendor != 'none'
+
+    - name: Add what runs on the host
+      ansible.builtin.include_role:
+        name: "{{ profile_role }}"
+      loop: "{{ profile.roles }}"
+      loop_control:
+        loop_var: profile_role
