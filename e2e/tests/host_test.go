@@ -18,9 +18,9 @@ import (
 
 const gpuHold = "/usr/local/libexec/gpuzap-e2e/gpu-hold"
 
-func needRole(t *testing.T, role string) {
+func needHostDaemons(t *testing.T) {
 	t.Helper()
-	require.Contains(t, profile.Roles, role, "profile %s lacks role %s", profile.Name, role)
+	require.Contains(t, profile.Roles, "nvidia_host_daemons", "profile %s runs no NVIDIA host daemons", profile.Name)
 }
 
 func active(t *testing.T, unit string) bool {
@@ -114,7 +114,7 @@ func restoreHost(t *testing.T) {
 }
 
 func TestHostDaemons(t *testing.T) {
-	needRole(t, "nvidia_host_daemons")
+	needHostDaemons(t)
 
 	t.Run("persistenced is kept and DCGM evicted; Fabric Manager holds no GPU", func(t *testing.T) {
 		restoreHost(t)
@@ -193,7 +193,7 @@ func TestHostDaemons(t *testing.T) {
 }
 
 func TestBlockingHolders(t *testing.T) {
-	needRole(t, "nvidia_host_daemons")
+	needHostDaemons(t)
 	tests := []struct {
 		name string
 		unit string // empty: a child of the test, outside any service
