@@ -1,0 +1,20 @@
+---
+# Names, labels and commands of the real pods: ASSUMPTIONS.md E13.
+nvidia_gpu_operator_layout_pods:
+  - namespace: gpu-operator
+    name: nvidia-device-plugin-daemonset
+    container: nvidia-device-plugin
+    command: nvidia-device-plugin
+  - namespace: gpu-operator
+    name: nvidia-dcgm-exporter
+    container: nvidia-dcgm-exporter
+    command: dcgm-exporter
+  - namespace: dcgm
+    name: dcgm
+    container: dcgm
+    command: nv-hostengine
+  - namespace: monitoring
+    name: gpu-monitor
+    container: gpu-monitor
+    command: gpu-monitor
+nvidia_gpu_operator_layout_image: registry.k8s.io/pause:3.10.1@sha256:278fb9dbcca9518083ad1e11276933a2e96f23de604a3a08cc3c80002767d24c
