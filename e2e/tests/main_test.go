@@ -45,7 +45,7 @@ func TestMain(m *testing.M) {
 // gpuzap runs the installed CLI and returns its combined output.
 func gpuzap(t *testing.T, args ...string) (string, error) {
 	t.Helper()
-	out, err := exec.CommandContext(t.Context(), "gpuzap", args...).CombinedOutput()
+	out, err := exec.Command("gpuzap", args...).CombinedOutput()
 	t.Logf("gpuzap %s\n%s", strings.Join(args, " "), out)
 	return string(out), err
 }

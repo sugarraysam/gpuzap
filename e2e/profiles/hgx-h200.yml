@@ -1,7 +1,7 @@
 ---
-# An HGX H200 host: eight GPUs under the NVIDIA driver.
+# An HGX H200 host: eight GPUs, the NVIDIA driver and its host daemons.
 profile:
   vendor: nvidia
   model: h200-sxm-141gb
   gpus: 8
-  roles: []
+  roles: [nvidia_host_daemons]
