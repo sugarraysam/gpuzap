@@ -85,7 +85,7 @@
       - -smp
       - "{{ platform.cpus | default(2) | string }}"
       - -m
-      - "{{ platform.memory | default('2048') | string }}"
+      - "{{ profile.memory_mb | default(2048) | string }}"
       - -drive
       - if=virtio,format=qcow2,file={{ vm_dir }}/disk.qcow2
       - -drive

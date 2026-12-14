@@ -1,0 +1,4 @@
+---
+# CRI-O and Kubernetes share a minor version, as on a real node.
+kubernetes_crio_minor: v1.36
+kubernetes_k3s_version: v1.36.7+k3s1

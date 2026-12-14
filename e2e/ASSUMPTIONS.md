@@ -18,6 +18,8 @@ row here. **Status** as in [fakehost's table](../internal/fakehost/ASSUMPTIONS.m
 | E8 | NVIDIA's host units: `nvidia-persistenced` is `Type=forking` with no `Restart=` (an HGX host's drop-in runs it with `--user root --persistence-mode --verbose`); `nvidia-fabricmanager` is `Type=forking` with a `PIDFile=`, started by a script; `nvidia-dcgm` runs `nv-hostengine -n` with `Restart=on-abort` and is aliased `dcgm.service`. | tested | [persistenced's unit](https://github.com/NVIDIA/nvidia-persistenced/blob/7f37246c503fb460f7b8f90b2c7e9c73a4d0e88d/init/systemd/nvidia-persistenced.service.template#L31-L34), [DCGM's unit](https://github.com/NVIDIA/DCGM/blob/6ef20c75d2ef92f627d8c0bfec5cbf4adf3435bf/config-files/systemd/nvidia-dcgm.service.in#L16-L36); all three on an HGX H100 host, driver 580, distribution packages differ: an HGX H200 host's `nvidia-persistenced` has `Restart=always` and runs `--user nvidia-persistenced`, and DCGM runs in a pod |
 | E9 | `nvidia-persistenced` and `nv-hostengine` hold every GPU open; Fabric Manager holds none (only NVSwitch and NVLink devices). `nvidia-persistenced` also holds `/dev/nvidiactl`; `nv-hostengine` also `/dev/nvidiactl`, `/dev/nvidia-uvm` and `/dev/nvidia-caps` files. | tested | an HGX H100 host's holders, driver 580, the same on an HGX H200 host, driver 580.159, where DCGM runs in a pod |
 | E10 | `nvidia-persistenced` and DCGM skip a GPU whose open fails (a cordoned one) and keep the rest; a DCGM started while a GPU is cordoned never opens it. | tested | an HGX H200 host, driver 580.159 (fakehost A10) |
+| E11 | A GPU node's kubelet uses the systemd cgroup driver on CRI-O, so a container's processes live in `kubepods.slice/…/crio-<id>.scope`, or in a `container` cgroup below it when crun runs them. | tested | holders' cgroups on an HGX H100 node, CRI-O 1.31 and kubelet 1.31; CRI-O 1.36 with crun in these VMs |
+| E12 | NVIDIA's device plugin gives a container that asks for `nvidia.com/gpu: 1` that GPU's `/dev/nvidiaN` and `/dev/nvidiactl`, and the kubelet keeps the GPU for the pod's life. | docs | [the plugin's device specs](https://github.com/NVIDIA/k8s-device-plugin/blob/0d4fcb466492f3c841d5c4196bf6b2a74aa82be0/internal/plugin/server.go#L572-L596), [the kubelet's device manager](https://kubernetes.io/docs/concepts/extend-kubernetes/compute-storage-net/device-plugins/) |
 
 The fake driver is `roles/fake_nvidia`: a kernel module that puts PCI functions
 with NVIDIA's ids on a software root bus and makes `/dev/nvidiaN` and the
@@ -30,3 +32,8 @@ reads only its exit status and the UUID. The module's test controls live in
 `roles/nvidia_host_daemons` installs units shaped like E8 that run `gpu-hold`
 (`e2e/internal/gpuhold`) under each daemon's name, so the kernel's comm is
 theirs: `nvidia-persiste` (15 bytes), `nv-hostengine`, `nv-fabricmanager`.
+
+`roles/kubernetes` runs a single-node k3s on CRI-O (E11), and
+`roles/gpu_device_plugin` stands in for the vendor's device plugin with
+[generic-device-plugin](https://github.com/squat/generic-device-plugin),
+offering the same resource and device files (E12).

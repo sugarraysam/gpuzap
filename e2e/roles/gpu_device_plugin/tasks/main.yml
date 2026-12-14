@@ -1,0 +1,41 @@
+---
+- name: Look up the vendor's device plugin
+  ansible.builtin.set_fact:
+    gpu_device_plugin_vendor: "{{ gpu_device_plugin_vendors[profile.vendor] }}"
+    gpu_device_plugin_groups: []
+
+- name: Describe one device per GPU
+  ansible.builtin.set_fact:
+    gpu_device_plugin_groups: >-
+      {{ gpu_device_plugin_groups
+         + [{'paths': [{'path': gpu_device_plugin_vendor.per_gpu | replace('{index}', item | string)}]
+                      + gpu_device_plugin_vendor.shared}] }}
+  loop: "{{ range(profile.gpus | int) | list }}"
+
+- name: Write the device plugin's manifest
+  ansible.builtin.template:
+    src: device-plugin.yaml.j2
+    dest: /etc/gpuzap-e2e/device-plugin.yaml
+    mode: "0644"
+  vars:
+    gpu_device_plugin_device:
+      name: "{{ gpu_device_plugin_vendor.resource.split('/')[1] }}"
+      groups: "{{ gpu_device_plugin_groups }}"
+
+- name: Run the device plugin
+  ansible.builtin.command: kubectl apply -f /etc/gpuzap-e2e/device-plugin.yaml
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  register: gpu_device_plugin_apply
+  changed_when: "'unchanged' not in gpu_device_plugin_apply.stdout"
+
+- name: Wait for the node to offer every GPU
+  ansible.builtin.command: >-
+    kubectl get node -o jsonpath='{.items[0].status.allocatable.{{ gpu_device_plugin_vendor.resource | replace('.', '\.') }}}'
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  register: gpu_device_plugin_allocatable
+  retries: 60
+  delay: 5
+  until: gpu_device_plugin_allocatable.stdout == profile.gpus | string
+  changed_when: false
