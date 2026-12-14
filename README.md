@@ -13,7 +13,7 @@ drains nodes.
 | `cordon` | new opens of the GPU fail with `EBUSY` (an eBPF cgroup device program); gpuzap's own reset is exempt. The cordons a drain or reset takes are leased while it runs, so a gpuzap that dies fails open |
 | `drain` | cordon, stop the systemd units and the Kubernetes containers that hold the GPU, keep the vendor's daemons, refuse if anything else holds it |
 | `uncordon` | reopen the GPU and restart the stopped units; the kubelet restarts the stopped containers |
-| — | `reset`: drain the GPU and every GPU that resets with it, reset, check health, uncordon |
+| — | `reset`: drain the GPUs, reset them, check health, uncordon. It acts on exactly the GPUs named: when a GPU resets together with one not named, it refuses before changing anything |
 
 ## Install
 
@@ -45,7 +45,7 @@ gpuzap get gpus                    # each GPU: state, model, PCI address, reset 
 gpuzap get holders gpu3            # who holds gpu3, and what a drain does with each
 gpuzap cordon gpu3                 # new opens of gpu3 fail; running workloads keep it
 gpuzap drain gpu3                  # also stop what holds it; refuse if anything else does
-gpuzap reset gpu3 --dry-run        # what a reset would stop, and which GPUs reset with gpu3
+gpuzap reset gpu3 --dry-run        # what a reset would stop
 gpuzap reset gpu3                  # drain, reset, check health, uncordon
 gpuzap uncordon gpu3
 ```
