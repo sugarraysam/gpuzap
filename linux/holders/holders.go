@@ -8,7 +8,6 @@ package holders
 
 import (
 	"cmp"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -78,16 +77,24 @@ var (
 )
 
 // parseCgroup reads the systemd unit or container ID from a cgroup path, for
-// both the systemd and the cgroupfs cgroup drivers.
+// both the systemd and the cgroupfs cgroup drivers. A container wins over a
+// unit, since a unit inside a container is not the host's.
 func parseCgroup(cgroup string) (unit, container string) {
-	base := path.Base(cgroup)
-	switch {
-	case strings.HasSuffix(base, ".service"):
-		return base, ""
-	case containerScope.MatchString(base):
-		return "", containerScope.FindStringSubmatch(base)[1]
-	case containerID.MatchString(base):
-		return "", base
+	// The process may sit below its unit or scope: crun under CRI-O 1.36 runs it
+	// in a "container" cgroup, and a unit with Delegate=yes makes its own.
+	parts := strings.Split(cgroup, "/")
+	for _, part := range slices.Backward(parts) {
+		if m := containerScope.FindStringSubmatch(part); m != nil {
+			return "", m[1]
+		}
+		if containerID.MatchString(part) {
+			return "", part
+		}
+	}
+	for _, part := range slices.Backward(parts) {
+		if strings.HasSuffix(part, ".service") {
+			return part, ""
+		}
 	}
 	return "", ""
 }
