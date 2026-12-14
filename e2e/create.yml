@@ -3,6 +3,8 @@
   hosts: localhost
   connection: local
   gather_facts: false
+  vars_files:
+    - profiles/{{ lookup('env', 'E2E_PROFILE') }}.yml
   vars:
     cache_dir: "{{ lookup('env', 'XDG_CACHE_HOME') | default(lookup('env', 'HOME') ~ '/.cache', true) }}/gpuzap-e2e"
     host_os: "{{ lookup('pipe', 'uname -s') }}"

@@ -1,0 +1,85 @@
+---
+- name: Add CRI-O's apt key
+  ansible.builtin.get_url:
+    url: https://download.opensuse.org/repositories/isv:/cri-o:/stable:/{{ kubernetes_crio_minor }}/deb/Release.key
+    dest: /etc/apt/keyrings/cri-o.asc
+    mode: "0644"
+
+- name: Add CRI-O's apt repository
+  ansible.builtin.copy:
+    content: >
+      deb [signed-by=/etc/apt/keyrings/cri-o.asc]
+      https://download.opensuse.org/repositories/isv:/cri-o:/stable:/{{ kubernetes_crio_minor }}/deb/ /
+    dest: /etc/apt/sources.list.d/cri-o.list
+    mode: "0644"
+
+- name: Install CRI-O and the CNI plugins
+  ansible.builtin.apt:
+    name: [cri-o, containernetworking-plugins]
+    update_cache: true
+    lock_timeout: 600
+
+- name: Give CRI-O the CNI plugins
+  ansible.builtin.copy:
+    content: |
+      [crio.network]
+      plugin_dirs = ["/opt/cni/bin/", "/usr/lib/cni/"]
+    dest: /etc/crio/crio.conf.d/90-gpuzap-e2e.conf
+    mode: "0644"
+  register: kubernetes_crio_conf
+
+- name: Turn on CRI-O's bridge network
+  ansible.builtin.copy:
+    src: /etc/cni/net.d/10-crio-bridge.conflist.disabled
+    dest: /etc/cni/net.d/10-crio-bridge.conflist
+    remote_src: true
+    mode: "0644"
+  register: kubernetes_cni_conf
+
+- name: Start CRI-O
+  ansible.builtin.systemd_service:
+    name: crio.service
+    enabled: true
+    state: "{{ 'restarted' if kubernetes_crio_conf.changed or kubernetes_cni_conf.changed else 'started' }}"
+
+- name: Download k3s
+  ansible.builtin.get_url:
+    url: https://github.com/k3s-io/k3s/releases/download/{{ kubernetes_k3s_version | urlencode }}/{{ kubernetes_k3s_asset }}
+    checksum: sha256:https://github.com/k3s-io/k3s/releases/download/{{ kubernetes_k3s_version | urlencode }}/sha256sum-{{ kubernetes_arch }}.txt
+    dest: /usr/local/lib/{{ kubernetes_k3s_asset }}
+    mode: "0755"
+    timeout: 600
+  vars:
+    kubernetes_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
+    kubernetes_k3s_asset: "{{ 'k3s-arm64' if kubernetes_arch == 'arm64' else 'k3s' }}"
+
+- name: Link k3s and kubectl
+  ansible.builtin.file:
+    src: /usr/local/lib/{{ 'k3s-arm64' if ansible_architecture == 'aarch64' else 'k3s' }}
+    dest: /usr/local/bin/{{ item }}
+    state: link
+  loop: [k3s, kubectl]
+
+- name: Install the k3s unit
+  ansible.builtin.copy:
+    src: k3s.service
+    dest: /etc/systemd/system/k3s.service
+    mode: "0644"
+
+- name: Start k3s
+  ansible.builtin.systemd_service:
+    name: k3s.service
+    enabled: true
+    state: started
+    daemon_reload: true
+
+- name: Wait for the node to be Ready
+  ansible.builtin.command: kubectl wait --for=condition=Ready node --all --timeout=60s
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  register: kubernetes_ready
+  retries: 5
+  delay: 5
+  until: kubernetes_ready.rc == 0
+  changed_when: false
+
