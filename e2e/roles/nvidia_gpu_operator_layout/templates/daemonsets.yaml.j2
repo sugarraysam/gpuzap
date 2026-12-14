@@ -1,0 +1,41 @@
+{% for ns in nvidia_gpu_operator_layout_pods | map(attribute='namespace') | unique %}
+---
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: {{ ns }}
+{% endfor %}
+{% for p in nvidia_gpu_operator_layout_pods %}
+---
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ p.name }}
+  namespace: {{ p.namespace }}
+spec:
+  selector:
+    matchLabels:
+      app: {{ p.name }}
+  template:
+    metadata:
+      labels:
+        app: {{ p.name }}
+    spec:
+      hostNetwork: true
+      tolerations:
+        - operator: Exists
+      containers:
+        - name: {{ p.container }}
+          image: {{ nvidia_gpu_operator_layout_image }}
+          command: [/{{ p.command }}, -skip-busy, all]
+          securityContext:
+            privileged: true
+          volumeMounts:
+            - name: gpu-hold
+              mountPath: /{{ p.command }}
+      volumes:
+        - name: gpu-hold
+          hostPath:
+            path: /usr/local/libexec/gpuzap-e2e/gpu-hold
+            type: File
+{% endfor %}
