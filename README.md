@@ -63,14 +63,15 @@ cordoned and drained, but never reset.
 
 ## Kubernetes pods
 
-A GPU on a Kubernetes node is held by containers of pods. `drain` stops
-every container holding the GPU, through the node's container
+A GPU on a Kubernetes node is held by containers of pods. A pod holding the
+GPU refuses the drain unless `--evict-pods` picks it: `all`, or a label
+selector. `drain` then stops the container through the node's container
 runtime (containerd or CRI-O, over the CRI socket `crictl` uses), and never
-touch a pod on another GPU:
+touches a pod on another GPU:
 
 ```bash
-gpuzap get holders gpu3            # pod ml/trainer-0 container trainer: evict
-gpuzap drain gpu3                  # ml/trainer-1 on gpu5 keeps running
+gpuzap get holders gpu3 --evict-pods all   # pod ml/trainer-0 container trainer: evict
+gpuzap drain gpu3 --evict-pods all         # ml/trainer-1 on gpu5 keeps running
 ```
 
 gpuzap stops the container; it does not evict or delete the pod. The pod
@@ -89,8 +90,8 @@ else may stay: the reset fails while any other process holds the GPU.
 
 A pod restarts in place under `restartPolicy: Always`, and under
 `OnFailure` when its process exits non-zero. Otherwise it ends, and a Job
-may replace it on another node. `--evict-pods` narrows the stop to pods
-matching a label selector, so any other pod holding the GPU refuses the
+may replace it on another node. With a label selector, `--evict-pods`
+stops only matching pods, and any other pod holding the GPU refuses the
 drain; `--keep-pods` leaves matching pods running, for a drain that does not
 reset. To move pods off a GPU for good, evict them through the API server
 instead.
