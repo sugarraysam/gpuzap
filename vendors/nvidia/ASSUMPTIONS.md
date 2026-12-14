@@ -1,7 +1,7 @@
 # What vendors/nvidia assumes
 
 Every driver behaviour this backend relies on, with the public source that
-backs it. **Status** as in [fakenvidia's table](../fakenvidia/ASSUMPTIONS.md):
+backs it. **Status** as in [fakenvidia's table](../../internal/fakenvidia/ASSUMPTIONS.md):
 `docs`, `tested`, or `unverified`. Sources from the driver are at
 open-gpu-kernel-modules 620.85.02.
 

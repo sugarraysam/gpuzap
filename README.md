@@ -36,23 +36,24 @@ sudo install -m 0755 "gpuzap_linux_$arch" /usr/local/bin/gpuzap
 its build provenance instead of cosign. Each binary has an SPDX SBOM next to
 it, and `gpuzap completion bash|zsh|fish` prints shell completions.
 
-## Try it
+## Use it
 
-The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100, H200);
-it is not yet proven on hardware. The `fakenvidia` emulator stands in for an
-NVIDIA HGX machine; [its assumptions](vendors/fakenvidia/ASSUMPTIONS.md) each
-link to a source.
+On the GPU host, as root:
 
 ```bash
-make build
-export GPUZAP_VENDOR=fakenvidia
-./bin/gpuzap emulator init --model h100
-./bin/gpuzap get gpus
-./bin/gpuzap emulator hold gpu3 --container 4f1c2a --command python
-./bin/gpuzap get holders gpu3
-./bin/gpuzap reset gpu3            # refused: a workload holds gpu3
-./bin/gpuzap reset gpu5            # cordon, evict dcgm, reset, uncordon
+gpuzap get gpus                    # each GPU: state, model, PCI address, reset group
+gpuzap get holders gpu3            # who holds gpu3, and what a drain does with each
+gpuzap cordon gpu3                 # new opens of gpu3 fail; running workloads keep it
+gpuzap drain gpu3                  # also stop what holds it; refuse if anything else does
+gpuzap reset gpu3 --dry-run        # what a reset would stop, and which GPUs reset with gpu3
+gpuzap reset gpu3                  # drain, reset, check health, uncordon
+gpuzap uncordon gpu3
 ```
+
+`all` stands for every GPU, and a GPU can be named by its name, UUID or PCI
+address. The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100, H200);
+it is not yet proven on hardware. A model gpuzap does not know is listed,
+cordoned and drained, but never reset.
 
 ## Kubernetes pods
 
@@ -62,10 +63,8 @@ runtime (containerd or CRI-O, over the CRI socket `crictl` uses), and never
 touch a pod on another GPU:
 
 ```bash
-./bin/gpuzap emulator hold gpu3 --pod ml/trainer-0/trainer --labels app=trainer
-./bin/gpuzap emulator hold gpu5 --pod ml/trainer-1/trainer --labels app=trainer
-./bin/gpuzap get holders gpu3
-./bin/gpuzap reset gpu3            # trainer-1 on gpu5 keeps running
+gpuzap get holders gpu3            # pod ml/trainer-0 container trainer: evict
+gpuzap reset gpu3                  # ml/trainer-1 on gpu5 keeps running
 ```
 
 gpuzap stops the container; it does not evict or delete the pod. The pod
@@ -124,7 +123,6 @@ Every package outside `internal/` is public API and follows semver once tagged
 | [`linux/lock`](linux/lock) | `gpu.Locker`: an flock on `/run/gpuzap/lock`, so two runs never overlap. |
 | [`vendors/nvidia`](vendors/nvidia) | `New()` returns a `gpu.Host` that lists GPUs from the driver's procfs files and resets HGX Hopper with `nvidia-smi` ([assumptions](vendors/nvidia/ASSUMPTIONS.md)). |
 | [`vendors/amd`](vendors/amd) | `New()` returns that vendor's `gpu.Host`; device discovery is not written yet. |
-| [`vendors/fakenvidia`](vendors/fakenvidia) | An emulated NVIDIA host for your own tests. |
 
 A new vendor, in tree or out, is a `gpu.DeviceLister` plus a `gpu.HolderPolicy`
 handed to `linux.NewHost`; see [vendors/README.md](vendors/README.md). Replace

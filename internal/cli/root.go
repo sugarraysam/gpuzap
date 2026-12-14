@@ -7,8 +7,9 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"os"
-	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -17,14 +18,14 @@ import (
 	"github.com/sugarraysam/gpuzap/drain"
 	"github.com/sugarraysam/gpuzap/gpu"
 	"github.com/sugarraysam/gpuzap/vendors/amd"
-	"github.com/sugarraysam/gpuzap/vendors/fakenvidia"
 	"github.com/sugarraysam/gpuzap/vendors/nvidia"
 )
 
 type options struct {
-	vendor        string
-	emulatorState string
-	lockTimeout   time.Duration
+	vendor      string
+	lockTimeout time.Duration
+	// extraVendors are vendors only a development build has.
+	extraVendors map[string]func() gpu.Host
 }
 
 func New(version string) *cobra.Command {
@@ -36,18 +37,20 @@ func New(version string) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: false,
 	}
+	addEmulator(root, o)
 	root.PersistentFlags().StringVar(&o.vendor, "vendor", cmp.Or(os.Getenv("GPUZAP_VENDOR"), "auto"),
-		"GPU vendor: auto (the loaded driver's), nvidia, amd or fakenvidia ($GPUZAP_VENDOR)")
-	root.PersistentFlags().StringVar(&o.emulatorState, "emulator-state", cmp.Or(os.Getenv("GPUZAP_EMULATOR_STATE"), defaultStatePath()),
-		"state file of the fakenvidia emulator ($GPUZAP_EMULATOR_STATE)")
+		"GPU vendor: auto (the loaded driver's), "+strings.Join(o.vendors(), ", ")+" ($GPUZAP_VENDOR)")
 	root.PersistentFlags().DurationVar(&o.lockTimeout, "lock-timeout", 0,
 		"how long cordon, uncordon, drain and reset wait for another gpuzap run to finish; 0 waits forever")
 	root.AddCommand(
 		newGet(o),
 		newCordon(o), newUncordon(o), newDrain(o), newReset(o),
-		newEmulator(o),
 	)
 	return root
+}
+
+func (o *options) vendors() []string {
+	return append([]string{"nvidia", "amd"}, slices.Sorted(maps.Keys(o.extraVendors))...)
 }
 
 func (o *options) host() (gpu.Host, error) {
@@ -63,11 +66,11 @@ func (o *options) host() (gpu.Host, error) {
 		return nvidia.New(), nil
 	case "amd":
 		return amd.New(), nil
-	case "fakenvidia":
-		return fakenvidia.New(o.emulatorState), nil
-	default:
-		return nil, fmt.Errorf("unknown vendor %q: want auto, nvidia, amd or fakenvidia", vendor)
 	}
+	if host, ok := o.extraVendors[vendor]; ok {
+		return host(), nil
+	}
+	return nil, fmt.Errorf("unknown vendor %q: want auto, %s", vendor, strings.Join(o.vendors(), ", "))
 }
 
 var driverFiles = []struct{ vendor, path string }{
@@ -97,19 +100,10 @@ func (o *options) helper(cmd *cobra.Command, timeout time.Duration) (drain.Helpe
 	return drain.Helper{Host: host, Out: cmd.OutOrStdout(), Timeout: timeout, LockTimeout: o.lockTimeout}, err
 }
 
-func (o *options) selectGPUs(ctx context.Context, host gpu.Host, args []string) ([]gpu.Device, error) {
+func selectGPUs(ctx context.Context, host gpu.Host, args []string) ([]gpu.Device, error) {
 	all, err := host.Devices(ctx)
 	if err != nil {
 		return nil, err
 	}
 	return drain.Select(all, args)
-}
-
-func defaultStatePath() string {
-	dir := os.Getenv("XDG_STATE_HOME")
-	if dir == "" {
-		home, _ := os.UserHomeDir()
-		dir = filepath.Join(home, ".local", "state")
-	}
-	return filepath.Join(dir, "gpuzap", "emulator.json")
 }

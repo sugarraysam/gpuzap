@@ -12,7 +12,7 @@ import (
 
 	"github.com/sugarraysam/gpuzap/drain"
 	"github.com/sugarraysam/gpuzap/gpu"
-	"github.com/sugarraysam/gpuzap/vendors/fakenvidia"
+	"github.com/sugarraysam/gpuzap/internal/fakenvidia"
 )
 
 func pod(namespace, name, container string, podLabels ...string) *gpu.Pod {

@@ -7,7 +7,7 @@ import (
 	"time"
 
 	"github.com/sugarraysam/gpuzap/gpu"
-	"github.com/sugarraysam/gpuzap/vendors/fakenvidia/internal/machine"
+	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/machine"
 )
 
 type Cordoner struct {
