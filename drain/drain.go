@@ -413,7 +413,7 @@ func (h Helper) stopContainers(ctx context.Context, pods []gpu.Holder, dryRun bo
 	return errors.Join(errs...)
 }
 
-// keptContainers: stopping a driver container unloads the driver for every GPU (fakenvidia ASSUMPTIONS.md A17).
+// keptContainers: stopping a driver container unloads the driver for every GPU (fakehost ASSUMPTIONS.md A17).
 func keptContainers(h Helper, holders []gpu.Holder) map[string]string {
 	kept := map[string]string{}
 	for _, holder := range holders {

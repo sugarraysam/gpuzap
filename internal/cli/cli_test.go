@@ -99,7 +99,7 @@ func run(t *testing.T, steps []step) {
 		cmd := cli.New("test")
 		cmd.SetOut(&out)
 		cmd.SetErr(&out)
-		cmd.SetArgs(append([]string{"--vendor", "fakenvidia", "--emulator-state", state}, strings.Fields(step.args)...))
+		cmd.SetArgs(append([]string{"--vendor", "fakehost", "--emulator-state", state}, strings.Fields(step.args)...))
 		err := cmd.ExecuteContext(t.Context())
 		if step.wantErr != "" {
 			require.ErrorContains(t, err, step.wantErr, step.args)

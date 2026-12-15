@@ -54,7 +54,7 @@ func (d devices) Devices(context.Context) ([]gpu.Device, error) {
 
 // HolderPolicy follows NVIDIA's reset procedure: stop DCGM, and leave
 // nvidia-persistenced and Fabric Manager running, on the host or in the GPU
-// Operator's driver container (fakenvidia ASSUMPTIONS.md A3, A6, A7, A17).
+// Operator's driver container (fakehost ASSUMPTIONS.md A3, A6, A7, A17).
 func HolderPolicy() gpu.HolderPolicy {
 	return gpu.HolderPolicy{
 		StopUnits:    []string{"nvidia-dcgm.service"},

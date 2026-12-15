@@ -12,7 +12,7 @@ import (
 
 	"github.com/sugarraysam/gpuzap/drain"
 	"github.com/sugarraysam/gpuzap/gpu"
-	"github.com/sugarraysam/gpuzap/internal/fakenvidia"
+	"github.com/sugarraysam/gpuzap/internal/fakehost"
 )
 
 func pod(namespace, name, container string, podLabels ...string) *gpu.Pod {
@@ -30,7 +30,7 @@ func (e *emulator) runPod(p *gpu.Pod, gpus ...string) {
 
 func (e *emulator) runInPod(p *gpu.Pod, command string, gpus ...string) {
 	e.t.Helper()
-	_, err := e.host.Hold(fakenvidia.Process{Command: command, Pod: p}, e.gpus(gpus...))
+	_, err := e.host.Hold(fakehost.Process{Command: command, Pod: p}, e.gpus(gpus...))
 	require.NoError(e.t, err)
 }
 
@@ -201,7 +201,7 @@ func TestDrainResetUncordonRestartsOnlyTheEvictedPod(t *testing.T) {
 
 // graces records the grace period of every container stop.
 type graces struct {
-	fakenvidia.Host
+	fakehost.Host
 	mu  *sync.Mutex
 	got *[]time.Duration
 }

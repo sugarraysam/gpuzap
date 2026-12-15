@@ -1,5 +1,5 @@
-// Package machine is the emulated host behind fakenvidia: its GPUs, the
-// processes holding them, its systemd units and its cordons. State lives in one
+// Package machine is the state behind fakehost: its GPUs, the processes
+// holding them, its systemd units and its cordons. State lives in one
 // JSON file so that separate gpuzap commands see the same machine.
 package machine
 
@@ -20,14 +20,7 @@ import (
 	"github.com/google/renameio/v2"
 
 	"github.com/sugarraysam/gpuzap/gpu"
-)
-
-const (
-	Major = 195
-
-	Persistenced  = "nvidia-persistenced.service"
-	FabricManager = "nvidia-fabricmanager.service"
-	DCGM          = "nvidia-dcgm.service"
+	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/nvidia"
 )
 
 type State struct {
@@ -59,7 +52,7 @@ type GPU struct {
 func (g GPU) Name() string { return "gpu" + strconv.Itoa(g.Index) }
 
 func (g GPU) File() gpu.DeviceFile {
-	return gpu.DeviceFile{Path: "/dev/nvidia" + strconv.Itoa(g.Index), Major: Major, Minor: uint32(g.Index)} //nolint:gosec // index < 248
+	return nvidia.File(g.Index)
 }
 
 type Process struct {
@@ -93,10 +86,8 @@ func New(model string, count int) *State {
 			PCIAddress: fmt.Sprintf("0000:%02x:00.0", i+1),
 		})
 	}
-	s.Units = []Unit{
-		{Name: Persistenced, Command: "nvidia-persistenced", Enabled: true, OpensGPUs: true},
-		{Name: FabricManager, Command: "nv-fabricmanager", Enabled: true},
-		{Name: DCGM, Command: "nv-hostengine", Enabled: true, OpensGPUs: true},
+	for _, d := range nvidia.Daemons() {
+		s.Units = append(s.Units, Unit{Name: d.Unit, Command: d.Command, Enabled: true, OpensGPUs: d.OpensGPUs})
 	}
 	for _, u := range s.Units {
 		_ = s.StartUnit(u.Name)
@@ -285,7 +276,7 @@ func (s *State) Reset(indices ...int) error {
 			return err
 		}
 		for _, p := range s.Processes {
-			if p.Command != "nvidia-persistenced" && slices.Contains(p.Paths, g.File().Path) {
+			if p.Command != nvidia.ResetTolerates && slices.Contains(p.Paths, g.File().Path) {
 				return fmt.Errorf("%s is currently being used by pid %d (%s)", g.Name(), p.PID, p.Command)
 			}
 		}

@@ -19,7 +19,7 @@ func TestReleaseBuildHasNoEmulator(t *testing.T) {
 	}{
 		{args: "emulator init", wantErr: `unknown command "emulator"`},
 		{args: "--emulator-state x get gpus", wantErr: "unknown flag: --emulator-state"},
-		{args: "--vendor fakenvidia get gpus", wantErr: `unknown vendor "fakenvidia": want auto, nvidia, amd`},
+		{args: "--vendor fakehost get gpus", wantErr: `unknown vendor "fakehost": want auto, nvidia, amd`},
 	}
 	for _, tt := range tests {
 		t.Run(tt.args, func(t *testing.T) {

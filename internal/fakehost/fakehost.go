@@ -1,7 +1,8 @@
-// Package fakenvidia emulates an NVIDIA HGX host: GPUs, the processes that hold
-// them, systemd units and cordons, all in one state file. Each behaviour it
-// fakes is listed in ASSUMPTIONS.md with the source that backs it.
-package fakenvidia
+// Package fakehost fakes a whole gpu.Host in userspace: the GPUs, the
+// processes that hold them, systemd units, containers and cordons, all in one
+// state file. It fakes no driver or kernel; its one host today is NVIDIA HGX.
+// ASSUMPTIONS.md lists each behaviour it fakes with the source that backs it.
+package fakehost
 
 import (
 	"context"
@@ -11,22 +12,23 @@ import (
 	"slices"
 
 	"github.com/sugarraysam/gpuzap/gpu"
-	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/containers"
-	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/cordon"
-	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/devices/h100"
-	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/holders"
-	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/machine"
-	"github.com/sugarraysam/gpuzap/internal/fakenvidia/internal/units"
+	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/containers"
+	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/cordon"
+	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/holders"
+	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/machine"
+	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/nvidia"
+	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/nvidia/h100"
+	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/units"
 	"github.com/sugarraysam/gpuzap/linux/lock"
-	"github.com/sugarraysam/gpuzap/vendors/nvidia"
+	nvidiavendor "github.com/sugarraysam/gpuzap/vendors/nvidia"
 )
 
 const (
 	ModelH100 = h100.Name
 
-	Persistenced  = machine.Persistenced
-	FabricManager = machine.FabricManager
-	DCGM          = machine.DCGM
+	Persistenced  = nvidia.Persistenced
+	FabricManager = nvidia.FabricManager
+	DCGM          = nvidia.DCGM
 )
 
 func Models() []string { return []string{ModelH100} }
@@ -55,7 +57,7 @@ func New(statePath string) Host {
 	}
 }
 
-func (h Host) HolderPolicy() gpu.HolderPolicy { return nvidia.HolderPolicy() }
+func (h Host) HolderPolicy() gpu.HolderPolicy { return nvidiavendor.HolderPolicy() }
 
 func (h Host) Devices(context.Context) (devices []gpu.Device, err error) {
 	err = h.store.View(func(s *machine.State) error {

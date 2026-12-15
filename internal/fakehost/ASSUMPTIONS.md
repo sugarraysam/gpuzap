@@ -1,4 +1,4 @@
-# What fakenvidia assumes
+# What fakehost assumes
 
 Every behaviour the emulator fakes is listed here with the public source that
 backs it. **Status**: `docs` (a vendor or kernel document says so), `tested`
