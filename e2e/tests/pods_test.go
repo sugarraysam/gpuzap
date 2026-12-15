@@ -22,6 +22,8 @@ const (
 // runtimeScopes is the prefix of a container's systemd scope (E11).
 var runtimeScopes = map[string]string{"containerd": "/cri-containerd-", "crio": "/crio-"}
 
+var runtimeUnits = map[string]string{"containerd": "containerd.service", "crio": "crio.service"}
+
 func needKubernetes(t *testing.T) {
 	t.Helper()
 	needHostDaemons(t)
@@ -142,16 +144,38 @@ func TestPods(t *testing.T) {
 
 	tests := []struct {
 		name    string
+		runtime string // the container runtime during the drain: running, stopped or frozen
 		flags   string
-		wantErr string // empty: the drain succeeds
+		wantErr string
 	}{
 		{name: "a pod refuses the drain without --evict-pods", wantErr: "in pod ml/trainer-0 container trainer"},
 		{name: "a pod refuses the drain when --evict-pods does not select it", flags: "--evict-pods app=server", wantErr: "in pod ml/trainer-0 container trainer"},
+		{
+			name:    "with the container runtime stopped, a container gpuzap cannot tie to its pod refuses the drain",
+			runtime: "stopped",
+			flags:   "--evict-pods app=trainer",
+			wantErr: "(trainer) in container ",
+		},
+		{
+			name:    "with the container runtime frozen, the drain fails fast and stops nothing",
+			runtime: "frozen",
+			flags:   "--evict-pods app=trainer",
+			wantErr: "find the pods of the containers holding the devices: ",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			gpu, _ := restore(t)
 			before := restarts(t, "trainer-0")
+			unit := runtimeUnits[profile.Runtime]
+			switch tt.runtime {
+			case "stopped":
+				systemctl(t, "stop", unit)
+				t.Cleanup(func() { systemctl(t, "start", unit) })
+			case "frozen":
+				systemctl(t, "kill", "--kill-whom=main", "--signal=SIGSTOP", unit)
+				t.Cleanup(func() { systemctl(t, "kill", "--kill-whom=main", "--signal=SIGCONT", unit) })
+			}
 			out, err := gpuzap(t, append([]string{"drain", gpu}, strings.Fields(tt.flags)...)...)
 			require.Error(t, err)
 			require.Contains(t, out, tt.wantErr)

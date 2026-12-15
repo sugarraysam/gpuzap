@@ -1,4 +1,4 @@
-#!/bin/sh
+#!/bin/bash
 # nvidia-smi for the fake_nvidia module: only the two calls gpuzap makes
 # (vendors/nvidia ASSUMPTIONS.md N4, N6).
 set -eu
@@ -22,9 +22,12 @@ for dir in /proc/driver/nvidia/gpus/*; do
 	[ "$id" = "$bdf" ] || [ "$id" = "$uuid" ] || continue
 	case $action in
 	reset)
-		if ! echo 1 2>/dev/null >"/proc/fake_nvidia/$minor/reset"; then
-			echo "GPU $bdf: In use by another client" >&2
-			exit 255
+		# bash, unlike dash, reports the write's errno.
+		if ! err=$(echo 1 2>&1 >"/proc/fake_nvidia/$minor/reset"); then
+			case $err in
+			*'resource busy'*) echo "GPU $bdf: In use by another client" >&2; exit 255 ;;
+			*) echo "Unable to reset GPU $bdf: Unknown Error" >&2; exit 1 ;;
+			esac
 		fi
 		echo "GPU $bdf was successfully reset."
 		;;

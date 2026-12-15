@@ -48,6 +48,7 @@ func TestScenario(t *testing.T) {
 		{args: "reset gpu0", want: []string{", health ", " (failed)"}, wantErr: "gpu0 unhealthy after reset: emulated fault"},
 		{args: "get gpus", want: []string{"gpu0   NotReady(emulated fault),Cordoned"}},
 		{args: "reset gpu9", wantErr: `no GPU "gpu9"`},
+		{args: "get pods", wantErr: `unknown resource "pods": want gpus or holders`},
 		{args: "--vendor nvidia get gpus", wantErr: "no NVIDIA driver loaded"},
 	})
 }
@@ -64,6 +65,7 @@ func TestPodScenario(t *testing.T) {
 		{args: "get holders gpu3 --evict-pods app=inference", want: []string{"ml/trainer-0/trainer   block"}},
 		{args: "drain gpu3 --evict-pods app=inference", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer"},
 		{args: "drain gpu3 --evict-pods app=(", wantErr: "--evict-pods"},
+		{args: "get holders gpu3 --keep-pods app=(", wantErr: "--keep-pods"},
 		{args: "uncordon gpu3", want: []string{"gpu3 uncordoned"}},
 		{args: "drain gpu3", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer"},
 		{args: "uncordon gpu3"},

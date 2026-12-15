@@ -43,6 +43,7 @@ struct fake_gpu {
 	unsigned int resets;
 	bool unhealthy;
 	bool broken;
+	bool fail_reset;
 };
 
 static struct fake_gpu gpu_tab[MAX_GPUS];
@@ -209,6 +210,9 @@ static ssize_t health_write(struct file *file, const char __user *ubuf, size_t n
 	if (sysfs_streq(buf, "ok")) {
 		g->unhealthy = false;
 		g->broken = false;
+		g->fail_reset = false;
+	} else if (sysfs_streq(buf, "fail-reset")) {
+		g->fail_reset = true;
 	} else if (sysfs_streq(buf, "unhealthy")) {
 		g->unhealthy = true;
 	} else if (sysfs_streq(buf, "broken")) {
@@ -237,6 +241,10 @@ static ssize_t reset_write(struct file *file, const char __user *ubuf, size_t n,
 	/* A reset refuses while the GPU is held, and clears what it can: E5, E6. */
 	if (atomic_read(&g->holders) > 0) {
 		ret = -EBUSY;
+	} else if (g->fail_reset) {
+		/* Test control: the next reset fails and changes nothing (E15). */
+		g->fail_reset = false;
+		ret = -EIO;
 	} else {
 		g->resets++;
 		g->unhealthy = false;
