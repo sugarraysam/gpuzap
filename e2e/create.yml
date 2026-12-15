@@ -1,0 +1,59 @@
+---
+- name: Create
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    cache_dir: "{{ lookup('env', 'XDG_CACHE_HOME') | default(lookup('env', 'HOME') ~ '/.cache', true) }}/gpuzap-e2e"
+    host_os: "{{ lookup('pipe', 'uname -s') }}"
+    host_arch: "{{ 'arm64' if lookup('pipe', 'uname -m') in ['arm64', 'aarch64'] else 'amd64' }}"
+    arch: "{{ lookup('env', 'E2E_ARCH') or host_arch }}"
+    images:
+      ubuntu-24.04:
+        url: https://cloud-images.ubuntu.com/releases/noble/release/ubuntu-24.04-server-cloudimg-{{ arch }}.img
+        checksum: sha256:https://cloud-images.ubuntu.com/releases/noble/release/SHA256SUMS
+      ubuntu-26.04:
+        url: https://cloud-images.ubuntu.com/releases/resolute/release/ubuntu-26.04-server-cloudimg-{{ arch }}.img
+        checksum: sha256:https://cloud-images.ubuntu.com/releases/resolute/release/SHA256SUMS
+    key: "{{ molecule_ephemeral_directory }}/id_ed25519"
+    instances: []
+  tasks:
+    - name: Make the image cache
+      ansible.builtin.file:
+        path: "{{ cache_dir }}"
+        state: directory
+        mode: "0755"
+
+    - name: Download the cloud images
+      ansible.builtin.get_url:
+        url: "{{ images[item].url }}"
+        checksum: "{{ images[item].checksum }}"
+        dest: "{{ cache_dir }}/{{ item }}-{{ arch }}.qcow2"
+        mode: "0644"
+        timeout: 600
+      loop: "{{ molecule_yml.platforms | map(attribute='image') | unique }}"
+
+    - name: Make the SSH key
+      ansible.builtin.command: ssh-keygen -q -t ed25519 -N '' -C gpuzap-e2e -f {{ key }}
+      args:
+        creates: "{{ key }}"
+
+    - name: Boot each VM
+      ansible.builtin.include_tasks: tasks/boot.yml
+      loop: "{{ molecule_yml.platforms }}"
+      loop_control:
+        loop_var: platform
+
+    - name: Wait for SSH
+      ansible.builtin.wait_for:
+        host: 127.0.0.1
+        port: "{{ item.port }}"
+        search_regex: OpenSSH
+        timeout: 600
+      loop: "{{ instances }}"
+
+    - name: Write the instance config
+      ansible.builtin.copy:
+        content: "{{ instances | to_nice_yaml }}"
+        dest: "{{ molecule_instance_config }}"
+        mode: "0600"

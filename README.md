@@ -135,6 +135,16 @@ A new vendor, in tree or out, is a `gpu.DeviceLister` plus a `gpu.HolderPolicy`
 handed to `linux.NewHost`; see [vendors/README.md](vendors/README.md). Replace
 any embedded field of `linux.Host` to swap one part, such as the cordon.
 
+## Testing
+
+Each level fakes less than the one before it:
+
+| Level | Runs | Fakes |
+|---|---|---|
+| `make test` | `drain` and the CLI against [`internal/fakehost`](internal/fakehost), on any OS | the whole `gpu.Host`, in userspace |
+| `make test-kernel` | the `linux/` packages as root, in QEMU on each kernel from 6.6 | no GPU at all: `/dev/zero` and `/dev/full` stand in |
+| `make e2e` | the release binary as root in Ubuntu QEMU VMs, through `vendors/` and `linux/` | at most the GPU driver, per kind of host ([e2e](e2e)) |
+
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE). The BPF C sources (`*.bpf.c`) are dual MIT/GPL-2.0, because

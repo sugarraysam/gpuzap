@@ -1,0 +1,115 @@
+---
+- name: Pick a free SSH port
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - -c
+      - import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])
+  register: free_port
+  changed_when: false
+
+- name: Name the VM's directory
+  ansible.builtin.set_fact:
+    vm_dir: "{{ molecule_ephemeral_directory }}/vms/{{ platform.name }}"
+    vm_port: "{{ free_port.stdout }}"
+
+- name: Make the VM's directory
+  ansible.builtin.file:
+    path: "{{ vm_dir }}/seed"
+    state: directory
+    mode: "0755"
+
+- name: Write the cloud-init seed
+  ansible.builtin.copy:
+    dest: "{{ vm_dir }}/seed/{{ item.name }}"
+    content: "{{ item.content }}"
+    mode: "0644"
+  loop:
+    - name: meta-data
+      content: |
+        instance-id: {{ platform.name }}
+        local-hostname: {{ platform.name }}
+    - name: user-data
+      content: |
+        #cloud-config
+        ssh_pwauth: false
+        users:
+          - name: gpuzap
+            shell: /bin/bash
+            sudo: ALL=(ALL) NOPASSWD:ALL
+            ssh_authorized_keys:
+              - {{ lookup('file', key ~ '.pub') }}
+  loop_control:
+    label: "{{ item.name }}"
+
+- name: Pack the seed ISO
+  ansible.builtin.command: "{{ ansible_playbook_python }} {{ playbook_dir }}/scripts/seed_iso.py {{ vm_dir }}/seed {{ vm_dir }}/seed.iso"
+  changed_when: true
+
+- name: Make the VM's disk on top of the image
+  ansible.builtin.command: >-
+    qemu-img create -q -f qcow2 -F qcow2
+    -b {{ cache_dir }}/{{ platform.image }}-{{ arch }}.qcow2
+    {{ vm_dir }}/disk.qcow2 {{ platform.disk | default('20G') }}
+  args:
+    creates: "{{ vm_dir }}/disk.qcow2"
+
+- name: Find the arm64 UEFI firmware
+  ansible.builtin.set_fact:
+    firmware: "{{ lookup('ansible.builtin.first_found', candidates, errors='ignore') }}"
+  vars:
+    candidates:
+      - /opt/homebrew/share/qemu/edk2-aarch64-code.fd
+      - /usr/local/share/qemu/edk2-aarch64-code.fd
+      - /usr/share/qemu-efi-aarch64/QEMU_EFI.fd
+      - /usr/share/AAVMF/AAVMF_CODE.fd
+  when: arch == 'arm64'
+
+- name: Boot the VM
+  ansible.builtin.command:
+    argv: "{{ qemu + machine + common }}"
+  vars:
+    kvm: "{{ host_os == 'Linux' and lookup('pipe', 'test -w /dev/kvm && echo yes || true') == 'yes' }}"
+    accel: "{{ 'tcg' if arch != host_arch else ('hvf' if host_os == 'Darwin' else ('kvm' if kvm else 'tcg')) }}"
+    qemu:
+      - "qemu-system-{{ 'aarch64' if arch == 'arm64' else 'x86_64' }}"
+      - -accel
+      - "{{ accel }}"
+      - -cpu
+      - "{{ 'max' if accel == 'tcg' else 'host' }}"
+    machine: "{{ ['-machine', 'virt', '-drive', 'if=pflash,format=raw,readonly=on,file=' ~ firmware] if arch == 'arm64' else ['-machine', 'q35'] }}"
+    common:
+      - -name
+      - "{{ platform.name }}"
+      - -smp
+      - "{{ platform.cpus | default(2) | string }}"
+      - -m
+      - "{{ platform.memory | default('2048') | string }}"
+      - -drive
+      - if=virtio,format=qcow2,file={{ vm_dir }}/disk.qcow2
+      - -drive
+      - if=virtio,format=raw,readonly=on,file={{ vm_dir }}/seed.iso
+      - -netdev
+      - user,id=net0,hostfwd=tcp:127.0.0.1:{{ vm_port }}-:22
+      - -device
+      - virtio-net-pci,netdev=net0
+      - -display
+      - none
+      - -serial
+      - file:{{ vm_dir }}/console.log
+      - -pidfile
+      - "{{ vm_dir }}/qemu.pid"
+      - -daemonize
+  changed_when: true
+
+- name: Record the instance
+  ansible.builtin.set_fact:
+    instances: "{{ instances + [instance] }}"
+  vars:
+    instance:
+      instance: "{{ platform.name }}"
+      address: 127.0.0.1
+      port: "{{ vm_port }}"
+      user: gpuzap
+      identity_file: "{{ key }}"
+      become_method: sudo

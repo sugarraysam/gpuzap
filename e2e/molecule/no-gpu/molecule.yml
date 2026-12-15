@@ -1,0 +1,5 @@
+---
+ansible:
+  env:
+    E2E_PROFILE: no-gpu
+    E2E_RUN: ^TestNoGPU$$

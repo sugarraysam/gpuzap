@@ -1,0 +1,5 @@
+---
+# A host with no GPU driver loaded.
+profile:
+  vendor: none
+  gpus: 0

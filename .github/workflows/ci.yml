@@ -86,6 +86,48 @@ jobs:
         run: sudo chmod 0666 /dev/kvm
       - run: make test-kernel KERNELS=${{ matrix.kernel }}
 
+  e2e-scenarios:
+    name: list e2e scenarios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      scenarios: ${{ steps.list.outputs.scenarios }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - id: list
+        run: echo "scenarios=$(make -s e2e-scenarios | jq -Rcn '[inputs | split(" ")[] | select(. != "")]')" >> "$GITHUB_OUTPUT"
+
+  e2e:
+    name: make e2e (${{ matrix.scenario }})
+    needs: e2e-scenarios
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        scenario: ${{ fromJSON(needs.e2e-scenarios.outputs.scenarios) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.13"
+      - uses: ./.github/actions/apt-install
+        with:
+          packages: qemu-system-x86 qemu-utils
+      - name: Open /dev/kvm
+        run: sudo chmod 0666 /dev/kvm
+      - run: make e2e E2E_SCENARIOS=${{ matrix.scenario }}
+
   snapshot:
     name: make snapshot
     runs-on: ubuntu-24.04
@@ -106,7 +148,7 @@ jobs:
   ok:
     name: ci ok
     if: always()
-    needs: [ci, generate, test-root, test-kernel, snapshot]
+    needs: [ci, generate, test-root, test-kernel, e2e-scenarios, e2e, snapshot]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
