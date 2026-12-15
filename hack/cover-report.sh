@@ -2,7 +2,8 @@
 # Usage: hack/cover-report.sh DIR
 # Merges what each tier under DIR covered (unit and emulator: the unit tests;
 # kernel; e2e) and prints, per package, the share of statements each covers
-# and all of them together, as Markdown. Writes DIR/cover.out and cover.html.
+# and all of them together, as Markdown. Writes DIR/cover.out, cover.html and
+# coverage.json, the total as a shields.io endpoint badge.
 set -eu
 dir=$1
 dirs() { find "$@" -name 'covmeta.*' -exec dirname {} \; 2>/dev/null | sort -u | paste -sd, -; }
@@ -23,6 +24,11 @@ for tier in unit kernel e2e; do
 done
 blocks "$all" "$dir/cover.out"
 go tool cover -html="$dir/cover.out" -o "$dir/cover.html"
+go tool cover -func="$dir/cover.out" | awk '$1 == "total:" {
+	p = $3 + 0
+	color = p >= 90 ? "brightgreen" : p >= 80 ? "green" : p >= 70 ? "yellowgreen" : p >= 60 ? "yellow" : "red"
+	printf "{\"schemaVersion\": 1, \"label\": \"coverage\", \"message\": \"%s\", \"color\": \"%s\"}\n", $3, color
+}' >"$dir/coverage.json"
 
 {
 	echo "| Package | Statements | Unit | Kernel | E2E | All |"
