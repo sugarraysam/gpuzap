@@ -1,5 +1,6 @@
 # A single-node k3s on {{ kubernetes_runtime }} with the systemd cgroup driver,
-# as the kubelet runs on a real GPU node: e2e/ASSUMPTIONS.md E11.
+# as the kubelet runs on a real GPU node (e2e/ASSUMPTIONS.md E11), with
+# Cilium as its pod network.
 [Unit]
 Description=k3s server on {{ kubernetes_runtime }}
 Wants=network-online.target {{ kubernetes_units[kubernetes_runtime] }}

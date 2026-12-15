@@ -50,4 +50,4 @@
     name: containerd.service
     enabled: true
     daemon_reload: "{{ kubernetes_containerd_unit.changed }}"
-    state: "{{ 'restarted' if kubernetes_containerd_bin.changed or kubernetes_containerd_conf.changed or kubernetes_cni_conf.changed else 'started' }}"
+    state: "{{ 'restarted' if kubernetes_containerd_bin.changed or kubernetes_containerd_conf.changed else 'started' }}"
