@@ -1,0 +1,5 @@
+# The systemd cgroup driver, as the kubelet uses (e2e/ASSUMPTIONS.md E11).
+version = 3
+
+[plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
+  SystemdCgroup = true

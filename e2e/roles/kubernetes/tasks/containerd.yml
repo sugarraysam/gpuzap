@@ -1,0 +1,53 @@
+---
+- name: Download containerd
+  ansible.builtin.get_url:
+    url: "{{ kubernetes_containerd_url }}"
+    checksum: sha256:{{ kubernetes_containerd_url }}.sha256sum
+    dest: /usr/local/lib/containerd-{{ kubernetes_containerd_version }}.tar.gz
+    mode: "0644"
+    timeout: 600
+  vars:
+    kubernetes_containerd_url: https://github.com/containerd/containerd/releases/download/v{{ kubernetes_containerd_version }}/containerd-static-{{ kubernetes_containerd_version }}-linux-{{ kubernetes_arch }}.tar.gz
+
+- name: Install containerd
+  ansible.builtin.unarchive:
+    src: /usr/local/lib/containerd-{{ kubernetes_containerd_version }}.tar.gz
+    dest: /usr/local
+    remote_src: true
+    creates: /usr/local/bin/containerd
+  register: kubernetes_containerd_bin
+
+- name: Install runc
+  ansible.builtin.get_url:
+    url: https://github.com/opencontainers/runc/releases/download/v{{ kubernetes_runc_version }}/runc.{{ kubernetes_arch }}
+    checksum: sha256:https://github.com/opencontainers/runc/releases/download/v{{ kubernetes_runc_version }}/runc.sha256sum
+    dest: /usr/local/sbin/runc
+    mode: "0755"
+    timeout: 600
+
+- name: Make containerd's config directory
+  ansible.builtin.file:
+    path: /etc/containerd
+    state: directory
+    mode: "0755"
+
+- name: Configure containerd
+  ansible.builtin.copy:
+    src: config.toml
+    dest: /etc/containerd/config.toml
+    mode: "0644"
+  register: kubernetes_containerd_conf
+
+- name: Install the containerd unit
+  ansible.builtin.copy:
+    src: containerd.service
+    dest: /etc/systemd/system/containerd.service
+    mode: "0644"
+  register: kubernetes_containerd_unit
+
+- name: Start containerd
+  ansible.builtin.systemd_service:
+    name: containerd.service
+    enabled: true
+    daemon_reload: "{{ kubernetes_containerd_unit.changed }}"
+    state: "{{ 'restarted' if kubernetes_containerd_bin.changed or kubernetes_containerd_conf.changed or kubernetes_cni_conf.changed else 'started' }}"

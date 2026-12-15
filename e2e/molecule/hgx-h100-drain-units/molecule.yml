@@ -1,5 +1,6 @@
 ---
 ansible:
   env:
-    E2E_PROFILE: hgx-h100
-    E2E_RUN: ^(TestHostDaemons|TestBlockingHolders)$$
+    E2E_PROFILE: hgx
+    E2E_MODEL: h100-sxm5-80gb
+    E2E_RUN: ^(TestHostDaemons|TestBlockingHolders|TestUnitFaults)$$

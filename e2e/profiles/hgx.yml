@@ -1,0 +1,7 @@
+---
+# An HGX host: eight GPUs of the scenario's model (E2E_MODEL), the NVIDIA
+# driver and its host daemons.
+profile:
+  vendor: nvidia
+  gpus: 8
+  roles: [nvidia_host_daemons]

@@ -1,0 +1,8 @@
+---
+# hgx-k8s on CRI-O, with crun, instead of containerd.
+profile:
+  vendor: nvidia
+  gpus: 8
+  memory_mb: 4096
+  runtime: crio
+  roles: [nvidia_host_daemons, kubernetes, gpu_device_plugin]

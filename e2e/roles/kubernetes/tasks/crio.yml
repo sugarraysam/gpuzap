@@ -1,0 +1,27 @@
+---
+- name: Add CRI-O's apt key
+  ansible.builtin.get_url:
+    url: https://download.opensuse.org/repositories/isv:/cri-o:/stable:/{{ kubernetes_crio_minor }}/deb/Release.key
+    dest: /etc/apt/keyrings/cri-o.asc
+    mode: "0644"
+
+- name: Add CRI-O's apt repository
+  ansible.builtin.copy:
+    content: >
+      deb [signed-by=/etc/apt/keyrings/cri-o.asc]
+      https://download.opensuse.org/repositories/isv:/cri-o:/stable:/{{ kubernetes_crio_minor }}/deb/ /
+    dest: /etc/apt/sources.list.d/cri-o.list
+    mode: "0644"
+
+- name: Install CRI-O
+  ansible.builtin.apt:
+    name: cri-o
+    update_cache: true
+    lock_timeout: 600
+  register: kubernetes_crio_pkg
+
+- name: Start CRI-O
+  ansible.builtin.systemd_service:
+    name: crio.service
+    enabled: true
+    state: "{{ 'restarted' if kubernetes_crio_pkg.changed or kubernetes_cni_conf.changed else 'started' }}"

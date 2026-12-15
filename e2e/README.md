@@ -21,34 +21,42 @@ Every scenario runs on Ubuntu 24.04 (Linux 6.8) and Ubuntu 26.04 (Linux 7.0).
 
 | Piece | Where | What it is |
 |---|---|---|
-| **Profile** | `profiles/<profile>.yml` | One kind of host: its vendor, GPU model and count, and what runs on it. Prepare builds it and records it in `/etc/gpuzap-e2e/profile.json` for the tests. |
+| **Profile** | `profiles/<profile>.yml` | One shape of host: its vendor, GPU count and what runs on it, whatever the GPU model. Prepare builds it and records it, with the model, in `/etc/gpuzap-e2e/profile.json` for the tests. |
+| **Model** | `roles/fake_<vendor>/vars/main.yml` | One GPU model of that vendor: a row of its model table (PCI device id, the driver's `Model` line). The scenario picks it (`E2E_MODEL`). |
 | **Vendor** | `roles/fake_<vendor>/` | Only that vendor's driver, faked: what gpuzap reads and calls, nothing more. A profile with `vendor: none` loads no driver. |
-| **Scenario** | `molecule/<scenario>/molecule.yml` | A profile (`E2E_PROFILE`) and the Go tests run against it (`E2E_RUN`, a `-test.run` regexp). One scenario is one CI job. |
-| **Tests** | `tests/*_test.go` | Table-driven Go tests, built with `-tags e2e` by `make e2e-build` and run in the VM by `verify.yml`. |
+| **Scenario** | `molecule/<scenario>/molecule.yml` | A profile (`E2E_PROFILE`), a model (`E2E_MODEL`) and the Go tests run against them (`E2E_RUN`, a `-test.run` regexp). One scenario is one CI job. |
+| **Tests** | `tests/*_test.go` | Table-driven Go tests, built with `-tags e2e` by `make e2e-build` and run in the VM by `verify.yml`. They don't depend on the model. |
 | **Holder** | `internal/gpuhold` | `gpu-hold`: holds GPUs open or mapped. Installed under a daemon's name, it acts as that daemon, so the kernel's comm matches the real one. |
 | **Platforms** | `molecule/base.yml` | The Ubuntu releases every scenario runs on, and the playbooks they share. |
 
 | Profile | The host |
 |---|---|
 | `no-gpu` | No GPU driver loaded |
-| `hgx-h100` | Eight H100 SXM5 under the NVIDIA driver, with persistenced, Fabric Manager and DCGM as host units |
-| `hgx-h200` | The same with eight H200 |
-| `hgx-h100-k8s` | `hgx-h100` as a Kubernetes node: k3s on CRI-O with the systemd cgroup driver, and a device plugin offering `nvidia.com/gpu` |
-| `hgx-h100-k8s-operator` | `hgx-h100-k8s` run by the GPU Operator: its device plugin and DCGM exporter, a standalone DCGM and a monitoring agent each hold every GPU |
+| `hgx` | Eight GPUs under the NVIDIA driver, with persistenced, Fabric Manager and DCGM as host units |
+| `hgx-k8s` | `hgx` as a Kubernetes node: k3s on containerd (with runc) and the systemd cgroup driver, and a device plugin offering `nvidia.com/gpu` |
+| `hgx-k8s-crio` | `hgx-k8s` on CRI-O (with crun) instead of containerd |
+| `hgx-k8s-operator` | `hgx-k8s` run by the GPU Operator: its device plugin and DCGM exporter, a standalone DCGM and a monitoring agent each hold every GPU |
 
-Scenarios are named `<profile>-<behaviour>`, so the name says both the host and
-what is checked. CI builds its matrix from the `molecule/*/molecule.yml` files.
+| Model (`E2E_MODEL`) | GPU |
+|---|---|
+| `h100-sxm5-80gb` | H100 SXM5 80GB, `10de:2330` |
+| `h200-sxm-141gb` | H200 SXM 141GB, `10de:2335` |
 
-| Scenario | Profile | Checks |
-|---|---|---|
-| `no-gpu` | `no-gpu` | Every command fails with a clear error and leaves no state behind when no GPU driver is loaded. |
-| `hgx-h100-discover` | `hgx-h100` | gpuzap finds the eight H100s, their model, PCI functions, reset groups and device files. |
-| `hgx-h200-discover` | `hgx-h200` | The same for H200, from one more profile and no new code. |
-| `hgx-h100-drain-units` | `hgx-h100` | Drain stops DCGM and keeps persistenced and Fabric Manager; uncordon starts only what drain stopped; a foreign service, a mapping alone or a bare process blocks a drain, stops nothing and blocks only its GPU. |
-| `hgx-h100-cordon` | `hgx-h100` | A cordon refuses new opens of that GPU alone, by any process or service, and leaves its holders be; uncordon reopens it and unpins the program; a drain killed mid-run leaves its cordon only until the lease lapses. |
-| `hgx-h100-reset` | `hgx-h100` | Reset refuses a GPU that is not cordoned or that DCGM still holds, resets the drained GPU alone with persistenced holding it, clears a fault a reset fixes, and leaves a GPU that stays broken NotReady and cordoned. |
-| `hgx-h100-k8s-drain-pods` | `hgx-h100-k8s` | A pod given a GPU by the device plugin refuses a drain unless `--evict-pods` selects it; an evicted container restarts in place, backs off on `EBUSY` while its GPU is cordoned and gets the same GPU back after uncordon; pods on other GPUs are untouched; a pod kept with `--keep-pods` makes the reset refuse. |
-| `hgx-h100-k8s-operator-drain` | `hgx-h100-k8s-operator` | Each operator pod blocks a drain, which names them all and stops none, unless `--evict-pods` selects every one; then they restart in place on the other GPUs and the GPU resets. |
+A scenario is named `hgx-<model>-<behaviour>`, so the name says the host, the
+GPU and what is checked; a behaviour that needs Kubernetes starts with `k8s-`.
+Every behaviour runs on every model, except that CRI-O, the second runtime, runs on H100 alone. CI builds its matrix from the
+`molecule/*/molecule.yml` files.
+
+| Behaviour | Profile | Tests | H100 | H200 | Checks |
+|---|---|---|---|---|---|
+| `no-gpu` | `no-gpu` | `TestNoGPU` | | | Every command fails with a clear error and leaves no state behind when no GPU driver is loaded. |
+| `discover` | `hgx` | `TestDiscover` | ✓ | ✓ | gpuzap finds the eight GPUs, their model, PCI functions, reset groups and device files. |
+| `drain-units` | `hgx` | `TestHostDaemons`, `TestBlockingHolders`, `TestUnitFaults` | ✓ | ✓ | Drain stops DCGM and keeps persistenced and Fabric Manager; uncordon starts only what drain stopped; a foreign service, a mapping alone or a bare process blocks a drain, stops nothing and blocks only its GPU; a unit that refuses to stop fails the drain and leaves the GPU cordoned; a unit that fails to start is started by the next uncordon. |
+| `cordon` | `hgx` | `TestCordon*` | ✓ | ✓ | A cordon refuses new opens of that GPU alone, by any process or service, and leaves its holders be; uncordon reopens it and unpins the program; a drain killed mid-run leaves its cordon only until the lease lapses; a second run waits for the host lock, or gives up after `--lock-timeout`. |
+| `reset` | `hgx` | `TestReset` | ✓ | ✓ | Reset refuses a GPU that is not cordoned or that DCGM still holds, resets the drained GPU alone with persistenced holding it, clears a fault a reset fixes, leaves a GPU that stays broken NotReady and cordoned, and a reset the driver fails resets nothing, leaves the GPU cordoned and succeeds when run again. |
+| `k8s-drain-pods` | `hgx-k8s` | `TestPods` | ✓ | ✓ | On containerd: a pod given a GPU by the device plugin refuses a drain unless `--evict-pods` selects it; an evicted container restarts in place, backs off on `EBUSY` while its GPU is cordoned and gets the same GPU back after uncordon; pods on other GPUs are untouched; a pod kept with `--keep-pods` makes the reset refuse; with the container runtime stopped or frozen, a drain refuses and stops nothing. |
+| `k8s-crio-drain-pods` | `hgx-k8s-crio` | `TestPods` | ✓ | | The same on CRI-O, whose crun nests a container's processes one cgroup deeper. |
+| `k8s-operator-drain` | `hgx-k8s-operator` | `TestOperatorLayout` | ✓ | ✓ | Each operator pod blocks a drain, which names them all and stops none, unless `--evict-pods` selects every one; then they restart in place on the other GPUs and the GPU resets. |
 
 The playbooks every scenario shares:
 
@@ -60,40 +68,42 @@ The playbooks every scenario shares:
 | `verify.yml` | Run the scenario's Go tests; fail if they fail or match none |
 | `destroy.yml` | Stop the VMs and remove them |
 
-## Add a scenario
+## Add a behaviour
 
-1. Write the tests in `tests/<profile>_<behaviour>_test.go`, table-driven with
-   testify's `require`. Each starts by checking `profile` is the one it needs.
-2. Add `molecule/<profile>-<behaviour>/molecule.yml`:
+1. Write the tests in `tests/<behaviour>_test.go`, table-driven with testify's
+   `require`. Each starts by checking `profile` has what it needs (its roles,
+   its vendor), never the model.
+2. Add `molecule/hgx-<model>-<behaviour>/molecule.yml` for every model:
 
    ```yaml
    ---
    ansible:
      env:
-       E2E_PROFILE: <profile>
+       E2E_PROFILE: hgx
+       E2E_MODEL: h100-sxm5-80gb
        E2E_RUN: ^TestX$$     # Molecule reads $ as a variable: write $$
    ```
 
-3. Add a row to the scenario table above. `make e2e E2E_SCENARIOS=<name>` runs it.
+3. Add a row to the behaviour table above. `make e2e E2E_SCENARIOS=<name>` runs one.
 
-## Add a profile or a vendor
+## Add a model, a profile or a vendor
 
-A profile is a new `profiles/<profile>.yml`:
+A GPU model of a vendor that has a fake is a row in its model table
+(`roles/fake_nvidia/vars/main.yml`: the PCI device id and the driver's `Model`
+line), a row in the tests' expectations (`tests/discover_test.go`), an
+[ASSUMPTIONS.md](ASSUMPTIONS.md) row with its source, and one scenario per
+behaviour naming it in `E2E_MODEL`. A model that resets differently also needs
+that behaviour in the fake.
+
+A profile is a new `profiles/<profile>.yml`, for a host of a new shape:
 
 ```yaml
 ---
 profile:
   vendor: nvidia            # roles/fake_<vendor>, or none
-  model: h100-sxm5-80gb     # a key of that role's model table
   gpus: 8
   roles: []                 # what else runs on the host, in order
 ```
-
-A GPU model of a vendor that has a fake is a row in its model table
-(`roles/fake_nvidia/vars/main.yml`: the PCI device id and the driver's `Model`
-line), a row in the tests' expectations (`tests/discover_test.go`), and an
-[ASSUMPTIONS.md](ASSUMPTIONS.md) row with its source. A model that resets
-differently also needs that behaviour in the fake.
 
 A vendor is a new `roles/fake_<vendor>/` that loads a fake of that vendor's
 driver for the models its table lists: only what `vendors/<vendor>` reads and
