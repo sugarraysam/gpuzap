@@ -512,9 +512,10 @@ type exemptions struct {
 	seen   *[]bool
 }
 
-func (h *exemptions) Exempt(context.Context) (func() error, error) {
+func (h *exemptions) Exempt(ctx context.Context) (func() error, error) {
+	release, err := h.Host.Exempt(ctx)
 	h.exempt = true
-	return func() error { h.exempt = false; return nil }, nil
+	return func() error { h.exempt = false; return release() }, err
 }
 
 func (h *exemptions) Devices(ctx context.Context) ([]gpu.Device, error) {

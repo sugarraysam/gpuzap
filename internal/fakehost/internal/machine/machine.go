@@ -38,7 +38,9 @@ type State struct {
 	Modules      []Module `json:",omitempty"`
 	// Evicted are the pod containers gpuzap stopped.
 	Evicted []gpu.Pod `json:",omitempty"`
-	NextPID int
+	// SelfExempt counts the gpuzap runs exempt from the cordon.
+	SelfExempt int `json:",omitempty"`
+	NextPID    int
 }
 
 // Module is a kernel module, loaded or not.
@@ -434,6 +436,10 @@ func (s *State) Health(index int) error {
 	}
 	if g.Unhealthy || g.Broken {
 		return errors.New("emulated fault")
+	}
+	// The health query opens the GPU (ASSUMPTIONS.md A23).
+	if s.IsCordoned(g.File().Path) && s.SelfExempt == 0 {
+		return errors.New("no devices were found: the GPU is cordoned")
 	}
 	return nil
 }

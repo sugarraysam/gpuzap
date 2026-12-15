@@ -13,6 +13,8 @@ import (
 	"github.com/gofrs/flock"
 )
 
+// DefaultPath stays after the last run: removed, a run waiting on it and a
+// new one would lock two different files.
 const DefaultPath = "/run/gpuzap/lock"
 
 type Locker struct {

@@ -143,6 +143,18 @@ They are leased and lapse within 15 seconds, but the units it stopped stay
 stopped: `gpuzap uncordon all` starts them again, and so does a reboot.
 `uncordon` never starts a unit gpuzap did not stop.
 
+## What gpuzap leaves on the host
+
+| Path | Holds |
+|---|---|
+| `/sys/fs/bpf/gpuzap` | The cordon program and its maps, pinned while a GPU is cordoned or a process exempt. The last uncordon unpins them and leaves the empty directory, which the runs lock to load and unload them. |
+| `/run/gpuzap/lock` | The host lock, an empty file. It stays: removed while a run waits on it, a new run would lock a new file beside it. |
+| `/run/gpuzap/stopped` | The units a drain stopped, until the last uncordon. |
+| `/run/gpuzap/evicted` | The pod containers a drain stopped, until the last uncordon. |
+| `/run/gpuzap/modules` | The kernel modules a drain unloaded, with their parameters, until the last uncordon. |
+
+All of it is on bpffs or tmpfs, and a reboot clears it.
+
 ## Requirements
 
 The Linux libraries need root, Linux 6.6 or later with BTF, and cgroup v2.
