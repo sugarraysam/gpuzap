@@ -5,8 +5,14 @@ import (
 	"time"
 )
 
-// Holder is a process with a device file open, the way a Pod runs on a Node.
+// Holder holds a device file, the way a Pod runs on a Node: a process with
+// the file open, or a kernel module that took a reference on the device.
 type Holder struct {
+	// Module names a kernel module holding the device; such a holder has no
+	// PID, Command, Unit or Container.
+	Module string
+	// Note says why a module holds the device and what releases it.
+	Note      string
 	PID       int
 	Command   string
 	Unit      string
@@ -45,6 +51,8 @@ type HolderPolicy struct {
 	KeepCommands []string
 }
 
+// HolderFinder finds the holders of the files: processes, and the kernel
+// modules the vendor knows of.
 type HolderFinder interface {
 	Holders(ctx context.Context, files []DeviceFile) ([]Holder, error)
 }
