@@ -51,7 +51,7 @@ func newEmulator(t *testing.T) *emulator {
 	path := filepath.Join(t.TempDir(), "state.json")
 	host := fakehost.New(path)
 	e := &emulator{t: t, host: host, view: host, out: &bytes.Buffer{}}
-	require.NoError(t, e.host.Init(fakehost.ModelH100, 8))
+	require.NoError(t, e.host.Init(fakehost.Config{Model: fakehost.ModelH100, GPUs: 8}))
 	return e
 }
 

@@ -24,7 +24,10 @@ import (
 )
 
 type State struct {
-	Model        string
+	Model string
+	// Driver and Kernel are the versions the host reports (ASSUMPTIONS.md A20).
+	Driver       string `json:",omitempty"`
+	Kernel       string `json:",omitempty"`
 	GPUs         []GPU
 	Processes    []Process
 	CrashLooping []Process `json:",omitempty"`

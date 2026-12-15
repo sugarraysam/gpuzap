@@ -20,4 +20,8 @@ type devices struct{}
 
 func (devices) Devices(context.Context) ([]gpu.Device, error) { return nil, ErrNotImplemented }
 
+func (devices) Driver(context.Context) (gpu.DriverInfo, error) {
+	return gpu.DriverInfo{}, ErrNotImplemented
+}
+
 func HolderPolicy() gpu.HolderPolicy { return gpu.HolderPolicy{} }

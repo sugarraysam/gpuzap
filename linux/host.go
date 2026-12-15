@@ -1,5 +1,5 @@
 // Package linux builds a gpu.Host from the Linux building blocks in its
-// subpackages. A vendor only brings its devices and its unit policy.
+// subpackages. A vendor only brings its devices, its driver and its unit policy.
 package linux
 
 import (
@@ -26,10 +26,32 @@ type Host struct {
 	// Containers is nil on a host without Kubernetes.
 	Containers containers.Runtime
 	Policy     gpu.HolderPolicy
+	// Kernel is the running kernel's release, as uname -r prints it.
+	Kernel string
+	Driver gpu.DriverReader
 }
 
-func NewHost(devices gpu.DeviceLister, policy gpu.HolderPolicy) Host {
-	return Host{DeviceLister: devices, Finder: holders.NewFinder(), Containers: containers.Detect(), Policy: policy}
+// Vendor is what a GPU vendor brings to a Host: its devices and its driver.
+type Vendor interface {
+	gpu.DeviceLister
+	gpu.DriverReader
+}
+
+func NewHost(vendor Vendor, policy gpu.HolderPolicy) Host {
+	return Host{
+		DeviceLister: vendor, Driver: vendor, Finder: holders.NewFinder(), Containers: containers.Detect(), Policy: policy,
+		Kernel: kernelRelease(),
+	}
+}
+
+func (h Host) Inspect(ctx context.Context) (gpu.HostInfo, error) {
+	info := gpu.HostInfo{Kernel: h.Kernel}
+	if h.Driver == nil {
+		return info, errors.New("no vendor driver")
+	}
+	var err error
+	info.Driver, err = h.Driver.Driver(ctx)
+	return info, err
 }
 
 func (h Host) HolderPolicy() gpu.HolderPolicy { return h.Policy }

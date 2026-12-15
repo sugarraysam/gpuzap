@@ -43,6 +43,7 @@ On the GPU host, as root:
 
 ```bash
 gpuzap get gpus                    # each GPU: state, model, PCI address, reset group
+gpuzap get host                    # kernel, driver, and the version gates that apply
 gpuzap get holders gpu3            # who holds gpu3, and what a drain does with each
 gpuzap cordon gpu3                 # new opens of gpu3 fail; running workloads keep it
 gpuzap drain gpu3                  # also stop what holds it; refuse if anything else does
@@ -121,9 +122,9 @@ Every package outside `internal/` is public API and follows semver once tagged
 
 | Package | What you get |
 |---|---|
-| [`gpu`](gpu) | The interfaces: `Device`, `DeviceLister`, `HolderFinder`, `Cordoner`, `UnitManager`, `ContainerManager`, `Locker`, `Host`. |
+| [`gpu`](gpu) | The interfaces: `Device`, `DeviceLister`, `HolderFinder`, `Cordoner`, `UnitManager`, `ContainerManager`, `Locker`, `DriverReader`, `Inspector`, `Host`. |
 | [`drain`](drain) | Cordon, drain, uncordon and reset on any `gpu.Host`; a `PhaseObserver` times or traces each phase. |
-| [`linux`](linux) | `NewHost`: a `gpu.Host` built from your `DeviceLister` and the Linux libraries below. |
+| [`linux`](linux) | `NewHost`: a `gpu.Host` built from your `Vendor` (a `gpu.DeviceLister` and a `gpu.DriverReader`) and the Linux libraries below. |
 | [`linux/cordon`](linux/cordon) | `gpu.Cordoner`: an eBPF cgroup device program and a pinned map. |
 | [`linux/holders`](linux/holders) | `gpu.HolderFinder`: BPF task iterators find every open file and mapping of the device number. |
 | [`linux/units`](linux/units) | `gpu.UnitManager`: systemd over D-Bus. |
@@ -132,8 +133,8 @@ Every package outside `internal/` is public API and follows semver once tagged
 | [`vendors/nvidia`](vendors/nvidia) | `New()` returns a `gpu.Host` that lists GPUs from the driver's procfs files and resets HGX Hopper with `nvidia-smi` ([assumptions](vendors/nvidia/ASSUMPTIONS.md)). |
 | [`vendors/amd`](vendors/amd) | `New()` returns that vendor's `gpu.Host`; device discovery is not written yet. |
 
-A new vendor, in tree or out, is a `gpu.DeviceLister` plus a `gpu.HolderPolicy`
-handed to `linux.NewHost`; see [vendors/README.md](vendors/README.md). Replace
+A new vendor, in tree or out, is a `linux.Vendor` (its devices and its driver)
+plus a `gpu.HolderPolicy` handed to `linux.NewHost`; see [vendors/README.md](vendors/README.md). Replace
 any embedded field of `linux.Host` to swap one part, such as the cordon.
 
 ## Testing
