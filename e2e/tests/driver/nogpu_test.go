@@ -1,6 +1,6 @@
 //go:build e2e
 
-package tests
+package driver
 
 import (
 	"os"
@@ -8,10 +8,13 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/gpuzap"
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/profile"
 )
 
 func TestNoGPU(t *testing.T) {
-	require.Equal(t, "none", profile.Vendor)
+	require.Equal(t, "none", profile.Get().Vendor)
 	tests := []struct {
 		args    string
 		wantErr string
@@ -26,7 +29,7 @@ func TestNoGPU(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.args, func(t *testing.T) {
-			out, err := gpuzap(t, strings.Fields(tt.args)...)
+			out, err := gpuzap.Run(t, strings.Fields(tt.args)...)
 			require.Error(t, err)
 			require.Contains(t, out, tt.wantErr)
 		})

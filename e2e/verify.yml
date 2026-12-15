@@ -15,10 +15,14 @@
       loop: [absent, directory]
       changed_when: false
 
-    - name: Run the Go tests matching {{ run }}
-      ansible.builtin.shell: >-
-        /usr/local/libexec/gpuzap-e2e/e2e-linux-*.test
-        -test.v -test.count=1 -test.timeout=20m -test.run '{{ run }}' 2>&1
+    - name: Run the Go tests matching {{ run }}, in every layer's binary
+      ansible.builtin.shell: |
+        rc=0
+        for t in /usr/local/libexec/gpuzap-e2e/tests/*.test; do
+          echo "== ${t##*/}"
+          "$t" -test.v -test.count=1 -test.timeout=20m -test.run '{{ run }}' 2>&1 || rc=1
+        done
+        exit $rc
       environment:
         GOCOVERDIR: "{{ coverdir }}"
       register: tests
@@ -47,6 +51,6 @@
         that:
           - run | length > 0
           - tests.rc == 0
-          - "'no tests to run' not in tests.stdout"
+          - "'=== RUN' in tests.stdout"
         fail_msg: "{{ run }} failed or matched no test"
         quiet: true

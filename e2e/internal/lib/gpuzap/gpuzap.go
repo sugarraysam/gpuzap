@@ -1,0 +1,99 @@
+//go:build e2e
+
+// Package gpuzap runs the installed gpuzap, the program under test, and reads
+// what it prints and leaves behind.
+package gpuzap
+
+import (
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+)
+
+// Run runs gpuzap with args and returns its combined output.
+func Run(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	out, err := exec.Command("gpuzap", args...).CombinedOutput()
+	t.Logf("gpuzap %s\n%s", strings.Join(args, " "), out)
+	return string(out), err
+}
+
+// MustRun is Run for a run that has to succeed.
+func MustRun(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := Run(t, args...)
+	require.NoError(t, err, out)
+	return out
+}
+
+// Rows parses a table gpuzap printed, cutting each line at the columns of its
+// header, since a cell such as NotReady(...) may hold spaces.
+func Rows(t *testing.T, out string) []map[string]string {
+	t.Helper()
+	lines := strings.Split(strings.TrimRight(out, "\n"), "\n")
+	require.NotEmpty(t, lines)
+	header := lines[0]
+	var starts []int
+	var names []string
+	for i := 0; i < len(header); {
+		if header[i] == ' ' {
+			i++
+			continue
+		}
+		end := strings.Index(header[i:], "   ")
+		if end < 0 {
+			end = len(header) - i
+		}
+		starts = append(starts, i)
+		names = append(names, header[i:i+end])
+		i += end
+	}
+	var table []map[string]string
+	for _, line := range lines[1:] {
+		row := map[string]string{}
+		for c, start := range starts {
+			end := len(line)
+			if c+1 < len(starts) && starts[c+1] < len(line) {
+				end = starts[c+1]
+			}
+			if start < len(line) {
+				row[names[c]] = strings.TrimSpace(line[start:end])
+			}
+		}
+		table = append(table, row)
+	}
+	return table
+}
+
+// Status is gpu's STATUS in `gpuzap get gpus`.
+func Status(t *testing.T, gpu string) string {
+	t.Helper()
+	for _, row := range Rows(t, MustRun(t, "get", "gpus")) {
+		if row["NAME"] == gpu {
+			return row["STATUS"]
+		}
+	}
+	require.FailNow(t, "no such GPU", gpu)
+	return ""
+}
+
+// Holders maps each unit holding gpu to what a drain would do with it.
+func Holders(t *testing.T, gpu string) map[string]string {
+	t.Helper()
+	got := map[string]string{}
+	for _, row := range Rows(t, MustRun(t, "get", "holders", gpu)) {
+		got[row["UNIT"]] = row["ON DRAIN"]
+	}
+	return got
+}
+
+// ExemptCgroups are the cgroups gpuzap moves into to open cordoned GPUs during a reset.
+func ExemptCgroups(t *testing.T) []string {
+	t.Helper()
+	dirs, err := filepath.Glob("/sys/fs/cgroup/gpuzap-exempt-*")
+	require.NoError(t, err)
+	return dirs
+}
