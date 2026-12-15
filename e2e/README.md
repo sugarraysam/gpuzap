@@ -26,7 +26,8 @@ Every scenario runs on Ubuntu 24.04 (Linux 6.8) and Ubuntu 26.04 (Linux 7.0).
 | **Model** | `roles/fake_<vendor>/vars/main.yml` | One GPU model of that vendor: a row of its model table (PCI device id, the driver's `Model` line). The scenario picks it (`E2E_MODEL`). |
 | **Vendor** | `roles/fake_<vendor>/` | Only that vendor's driver, faked: what gpuzap reads and calls, nothing more. A profile with `vendor: none` loads no driver. |
 | **Scenario** | `molecule/<scenario>/molecule.yml` | A profile (`E2E_PROFILE`), a model (`E2E_MODEL`) and the Go tests run against them (`E2E_RUN`, a `-test.run` regexp). One scenario is one CI job. |
-| **Tests** | `tests/*_test.go` | Table-driven Go tests, built with `-tags e2e` by `make e2e-build` and run in the VM by `verify.yml`. They don't depend on the model. |
+| **Tests** | `tests/<layer>/*_test.go` | Table-driven Go tests, one package and binary per layer (below), built with `-tags e2e` by `make e2e-build` and run in the VM by `verify.yml`. They don't depend on the model. |
+| **Lib** | `internal/lib/<package>` | What the tests share, one package per thing they drive (below). |
 | **Holder** | `internal/gpuhold` | `gpu-hold`: holds GPUs open or mapped. Installed under a daemon's name, it acts as that daemon, so the kernel's comm matches the real one. |
 | **Platforms** | `molecule/base.yml` | The Ubuntu releases every scenario runs on, and the playbooks they share. |
 
@@ -59,21 +60,43 @@ Every behaviour runs on every model, except that CRI-O, the second runtime, runs
 | `k8s-crio-drain-pods` | `hgx-k8s-crio` | `TestPods` | ✓ | | The same on CRI-O, whose crun nests a container's processes one cgroup deeper. |
 | `k8s-operator-drain` | `hgx-k8s-operator` | `TestOperatorLayout` | ✓ | ✓ | Each operator pod blocks a drain, which names them all and stops none, unless `--evict-pods` selects every one; then they restart in place on the other GPUs and the GPU resets. |
 
+The tests come in layers, each needing more of the host than the one before;
+each layer is a Go package, and its tests only use the `internal/lib` packages:
+
+| Layer | Needs | Tests |
+|---|---|---|
+| `tests/driver` | the vendor driver, or none | `TestDiscover`, `TestNoGPU` |
+| `tests/host` | the driver and the vendor's host daemons | `TestHostDaemons`, `TestBlockingHolders`, `TestCordon*`, `TestReset`, `TestUnitFaults` |
+| `tests/kubernetes` | the host as a Kubernetes node with a device plugin | `TestPods`, `TestOperatorLayout` |
+
+| Lib package | Drives |
+|---|---|
+| `profile` | The profile the VM was built from, and every layer's `TestMain` |
+| `gpuzap` | The program under test: runs it, parses its tables, reads what it leaves behind |
+| `system` | systemd units and drop-ins, device files, `gpu-hold` holders, and the host daemons' reset between cases |
+| `fakenvidia` | The fake driver's test controls: reset counts and injected faults |
+| `kube` | kubectl, GPU pods and the node's container runtime |
+
+`verify.yml` runs the scenario's `E2E_RUN` in every layer's binary; the test
+names are unique across layers.
+
 The playbooks every scenario shares:
 
 | Playbook | Does |
 |---|---|
 | `create.yml`, `tasks/boot.yml` | Boot one VM per platform from its cloud image, with a cloud-init seed (`scripts/seed_iso.py`) |
 | `prepare.yml` | Build the profile's host |
-| `converge.yml` | Install `gpuzap` and the test binary |
+| `converge.yml` | Install `gpuzap` and the test binaries |
 | `verify.yml` | Run the scenario's Go tests; fail if they fail or match none |
 | `destroy.yml` | Stop the VMs and remove them |
 
 ## Add a behaviour
 
-1. Write the tests in `tests/<behaviour>_test.go`, table-driven with testify's
-   `require`. Each starts by checking `profile` has what it needs (its roles,
-   its vendor), never the model.
+1. Write the tests in `tests/<layer>/<behaviour>_test.go`, in the lowest layer
+   that has what they need, table-driven with testify's `require`. Each starts
+   by checking the profile has what it needs (`system.NeedDaemons`,
+   `kube.Need`, its vendor), never the model. A helper another test could use
+   goes in `internal/lib`.
 2. Add `molecule/hgx-<model>-<behaviour>/molecule.yml` for every model:
 
    ```yaml
@@ -91,7 +114,7 @@ The playbooks every scenario shares:
 
 A GPU model of a vendor that has a fake is a row in its model table
 (`roles/fake_nvidia/vars/main.yml`: the PCI device id and the driver's `Model`
-line), a row in the tests' expectations (`tests/discover_test.go`), an
+line), a row in the tests' expectations (`tests/driver/discover_test.go`), an
 [ASSUMPTIONS.md](ASSUMPTIONS.md) row with its source, and one scenario per
 behaviour naming it in `E2E_MODEL`. A model that resets differently also needs
 that behaviour in the fake.

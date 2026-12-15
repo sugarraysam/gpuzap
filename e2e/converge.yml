@@ -12,8 +12,8 @@
         dest: /usr/local/bin/gpuzap
         mode: "0755"
 
-    - name: Install the e2e test binary, as make e2e-build built it
+    - name: Install the e2e test binaries, one per layer, as make e2e-build built them
       ansible.builtin.copy:
-        src: "{{ dist }}/e2e-linux-{{ arch }}.test"
-        dest: /usr/local/libexec/gpuzap-e2e/
+        src: "{{ dist }}/e2e-linux-{{ arch }}/"
+        dest: /usr/local/libexec/gpuzap-e2e/tests/
         mode: "0755"

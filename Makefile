@@ -72,9 +72,9 @@ e2e-scenarios: ## Print the e2e scenarios, one per e2e/molecule/<scenario>/molec
 	@echo $(E2E_SCENARIOS)
 
 .PHONY: e2e-build
-e2e-build: build-linux ## Cross-build the e2e test binaries into dist/ (with E2E_COVER set, gpuzap is built with -cover)
+e2e-build: build-linux ## Cross-build the e2e test binaries, one per layer of e2e/tests, into dist/ (with E2E_COVER set, gpuzap is built with -cover)
 	for arch in amd64 arm64; do \
-		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) test -c -tags e2e -o dist/e2e-linux-$$arch.test ./e2e/tests || exit 1; \
+		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) test -c -tags e2e -o dist/e2e-linux-$$arch/ ./e2e/tests/... || exit 1; \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -trimpath -o dist/gpu-hold-linux-$$arch ./e2e/internal/gpuhold || exit 1; \
 		if [ -n "$(E2E_COVER)" ]; then \
 			CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -cover -coverpkg=$(COVER_PKGS) -trimpath -ldflags '$(LDFLAGS)' -o dist/gpuzap-linux-$$arch ./cmd/gpuzap || exit 1; \

@@ -66,7 +66,9 @@ make tag VERSION=v0.1.0-alpha          # after that PR merges: git tag -s, push
 - `internal/fakehost` fakes the whole `gpu.Host` in userspace; `e2e/` fakes only
   the vendor's driver under the real `vendors/` and `linux/` code. An e2e
   scenario is a profile (a shape of host), a GPU model and Go tests; every
-  behaviour runs on every model. See `e2e/README.md`.
+  behaviour runs on every model. e2e tests sit in the lowest layer that has
+  what they need (`e2e/tests/{driver,host,kubernetes}`) and share helpers
+  through `e2e/internal/lib`. See `e2e/README.md`.
 - The project is independent: no references to any company's internal
   systems, hosts or tooling, in code, docs, commits or PRs.
 - Tests are table-driven and use testify's `require`.

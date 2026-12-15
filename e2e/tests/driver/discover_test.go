@@ -1,16 +1,19 @@
 //go:build e2e
 
-package tests
+package driver
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sys/unix"
+
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/gpuzap"
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/profile"
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/system"
 )
 
 // nvidiaModels is what each model a profile names looks like on a real host.
@@ -23,28 +26,28 @@ var nvidiaModels = map[string]struct {
 }
 
 func TestDiscover(t *testing.T) {
-	require.Equal(t, "nvidia", profile.Vendor)
-	model, ok := nvidiaModels[profile.Model]
-	require.True(t, ok, "no expectations for model %q", profile.Model)
+	require.Equal(t, "nvidia", profile.Get().Vendor)
+	model, ok := nvidiaModels[profile.Get().Model]
+	require.True(t, ok, "no expectations for model %q", profile.Get().Model)
 
 	for _, args := range []string{"get gpus", "--vendor nvidia get gpus"} {
 		t.Run(args, func(t *testing.T) {
-			gpus := rows(t, mustGpuzap(t, strings.Fields(args)...))
-			require.Len(t, gpus, profile.GPUs)
+			gpus := gpuzap.Rows(t, gpuzap.MustRun(t, strings.Fields(args)...))
+			require.Len(t, gpus, profile.Get().GPUs)
 			for i, g := range gpus {
 				require.Equal(t, fmt.Sprintf("gpu%d", i), g["NAME"])
 				require.Equal(t, "Ready", g["STATUS"])
 				require.Equal(t, model.name, g["MODEL"])
 				require.Equal(t, g["PCI ADDRESS"], g["RESET GROUP"], "Hopper resets one GPU alone")
 				sysfs := "/sys/bus/pci/devices/" + g["PCI ADDRESS"]
-				require.Equal(t, "0x10de", readTrim(t, filepath.Join(sysfs, "vendor")))
-				require.Equal(t, model.pciDevice, readTrim(t, filepath.Join(sysfs, "device")))
+				require.Equal(t, "0x10de", system.ReadTrim(t, filepath.Join(sysfs, "vendor")))
+				require.Equal(t, model.pciDevice, system.ReadTrim(t, filepath.Join(sysfs, "device")))
 			}
 		})
 	}
 
 	files := map[string]uint32{"/dev/nvidiactl": 255}
-	for i := range profile.GPUs {
+	for i := range profile.Get().GPUs {
 		files[fmt.Sprintf("/dev/nvidia%d", i)] = uint32(i)
 	}
 	for path, minor := range files {
@@ -56,11 +59,4 @@ func TestDiscover(t *testing.T) {
 			require.Equal(t, minor, unix.Minor(st.Rdev))
 		})
 	}
-}
-
-func readTrim(t *testing.T, path string) string {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	require.NoError(t, err)
-	return strings.TrimSpace(string(data))
 }

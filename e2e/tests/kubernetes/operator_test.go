@@ -1,15 +1,19 @@
 //go:build e2e
 
-package tests
+package kubernetes
 
 import (
-	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/gpuzap"
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/kube"
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/profile"
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/system"
 )
 
 // operatorDaemonSets are roles/nvidia_gpu_operator_layout's, with the comm of
@@ -28,7 +32,7 @@ const operatorSelector = "app in (nvidia-device-plugin-daemonset,nvidia-dcgm-exp
 func daemonSetHolders(t *testing.T, gpu string, flags ...string) map[string]map[string]string {
 	t.Helper()
 	got := map[string]map[string]string{}
-	for _, row := range rows(t, mustGpuzap(t, append([]string{"get", "holders", gpu}, flags...)...)) {
+	for _, row := range gpuzap.Rows(t, gpuzap.MustRun(t, append([]string{"get", "holders", gpu}, flags...)...)) {
 		parts := strings.Split(row["POD"], "/")
 		if len(parts) != 3 {
 			continue
@@ -39,24 +43,16 @@ func daemonSetHolders(t *testing.T, gpu string, flags ...string) map[string]map[
 	return got
 }
 
-func daemonSetRestarts(t *testing.T, namespace, name string) int {
-	t.Helper()
-	n, err := strconv.Atoi(kubectl(t, "", "get", "pod", "--namespace", namespace, "--selector", "app="+name,
-		"--output", "jsonpath={.items[0].status.containerStatuses[0].restartCount}"))
-	require.NoError(t, err)
-	return n
-}
-
 // A pod restarted while a GPU was cordoned skipped it, so restoreOperator restarts them all.
 func restoreOperator(t *testing.T) {
 	t.Helper()
-	restoreHost(t)
+	system.Restore(t)
 	for _, ds := range operatorDaemonSets {
-		kubectl(t, "", "rollout", "restart", "daemonset", ds.name, "--namespace", ds.namespace)
-		kubectl(t, "", "rollout", "status", "daemonset", ds.name, "--namespace", ds.namespace, "--timeout=300s")
+		kube.Kubectl(t, "", "rollout", "restart", "daemonset", ds.name, "--namespace", ds.namespace)
+		kube.Kubectl(t, "", "rollout", "status", "daemonset", ds.name, "--namespace", ds.namespace, "--timeout=300s")
 	}
 	require.EventuallyWithT(t, func(c *assert.CollectT) {
-		for _, gpu := range allGPUs() {
+		for _, gpu := range profile.Get().GPUNames() {
 			held := daemonSetHolders(t, gpu)
 			for _, ds := range operatorDaemonSets {
 				require.Contains(c, held, ds.namespace+"/"+ds.name, "on %s", gpu)
@@ -66,8 +62,8 @@ func restoreOperator(t *testing.T) {
 }
 
 func TestOperatorLayout(t *testing.T) {
-	needKubernetes(t)
-	require.Contains(t, profile.Roles, "nvidia_gpu_operator_layout")
+	kube.Need(t)
+	require.Contains(t, profile.Get().Roles, "nvidia_gpu_operator_layout")
 
 	t.Run("each operator pod holds the GPU and blocks a drain unless --evict-pods selects it", func(t *testing.T) {
 		restoreOperator(t)
@@ -99,12 +95,12 @@ func TestOperatorLayout(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			restoreOperator(t)
-			before := daemonSetRestarts(t, "gpu-operator", "nvidia-device-plugin-daemonset")
+			before := kube.Restarts(t, "gpu-operator", "app="+"nvidia-device-plugin-daemonset")
 			args := []string{"drain", "gpu0"}
 			if tt.evict != "" {
 				args = append(args, "--evict-pods", tt.evict)
 			}
-			out, err := gpuzap(t, args...)
+			out, err := gpuzap.Run(t, args...)
 			require.Error(t, err)
 			for _, ds := range operatorDaemonSets {
 				if tt.evict == "app="+ds.name {
@@ -113,9 +109,9 @@ func TestOperatorLayout(t *testing.T) {
 				}
 				require.Contains(t, out, "in pod "+ds.namespace+"/"+ds.name+"-")
 			}
-			require.Equal(t, before, daemonSetRestarts(t, "gpu-operator", "nvidia-device-plugin-daemonset"),
+			require.Equal(t, before, kube.Restarts(t, "gpu-operator", "app="+"nvidia-device-plugin-daemonset"),
 				"a refused drain stops nothing")
-			require.True(t, active(t, "nvidia-dcgm.service"))
+			require.True(t, system.Active("nvidia-dcgm.service"))
 		})
 	}
 
@@ -123,23 +119,23 @@ func TestOperatorLayout(t *testing.T) {
 		restoreOperator(t)
 		before := map[string]int{}
 		for _, ds := range operatorDaemonSets {
-			before[ds.name] = daemonSetRestarts(t, ds.namespace, ds.name)
+			before[ds.name] = kube.Restarts(t, ds.namespace, "app="+ds.name)
 		}
-		out := mustGpuzap(t, "drain", "gpu0", "--evict-pods", operatorSelector)
+		out := gpuzap.MustRun(t, "drain", "gpu0", "--evict-pods", operatorSelector)
 		require.Contains(t, out, "gpu0 drained")
-		require.Equal(t, map[string]string{"nvidia-persistenced.service": "keep"}, holders(t, "gpu0"))
+		require.Equal(t, map[string]string{"nvidia-persistenced.service": "keep"}, gpuzap.Holders(t, "gpu0"))
 
 		require.EventuallyWithT(t, func(c *assert.CollectT) {
 			held := daemonSetHolders(t, "gpu1")
 			for _, ds := range operatorDaemonSets {
-				require.Greater(c, daemonSetRestarts(t, ds.namespace, ds.name), before[ds.name])
+				require.Greater(c, kube.Restarts(t, ds.namespace, "app="+ds.name), before[ds.name])
 				require.Contains(c, held, ds.namespace+"/"+ds.name)
 			}
 		}, 2*time.Minute, 2*time.Second, "each pod restarts in place and holds the GPUs it can open")
 		require.Empty(t, daemonSetHolders(t, "gpu0"), "a restarted pod cannot open the cordoned GPU")
 
-		mustGpuzap(t, "reset", "gpu0")
-		mustGpuzap(t, "uncordon", "gpu0")
-		require.Equal(t, "Ready", status(t, "gpu0"))
+		gpuzap.MustRun(t, "reset", "gpu0")
+		gpuzap.MustRun(t, "uncordon", "gpu0")
+		require.Equal(t, "Ready", gpuzap.Status(t, "gpu0"))
 	})
 }
