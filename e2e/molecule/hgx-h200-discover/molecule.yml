@@ -1,0 +1,5 @@
+---
+ansible:
+  env:
+    E2E_PROFILE: hgx-h200
+    E2E_RUN: ^TestDiscover$$

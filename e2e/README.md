@@ -15,7 +15,7 @@ make e2e-scenarios                    # list them
 
 It needs `qemu` and [`uv`](https://docs.astral.sh/uv/). Guests run under HVF on
 macOS and KVM on Linux; the cloud images are cached in `~/.cache/gpuzap-e2e`.
-Every scenario runs on Ubuntu 24.04 and Ubuntu 26.04.
+Every scenario runs on Ubuntu 24.04 (Linux 6.8) and Ubuntu 26.04 (Linux 7.0).
 
 ## The model
 
@@ -33,6 +33,8 @@ what is checked. CI builds its matrix from the `molecule/*/molecule.yml` files.
 | Scenario | Profile | Checks |
 |---|---|---|
 | `no-gpu` | `no-gpu` | Every command fails with a clear error and leaves no state behind when no GPU driver is loaded. |
+| `hgx-h100-discover` | `hgx-h100` | gpuzap finds the eight H100s, their model, PCI functions, reset groups and device files. |
+| `hgx-h200-discover` | `hgx-h200` | The same for H200, from one more profile and no new code. |
 
 The playbooks every scenario shares:
 
@@ -62,10 +64,27 @@ The playbooks every scenario shares:
 
 ## Add a profile or a vendor
 
-A profile is a new `profiles/<profile>.yml`; what it needs beyond the driver
-goes in a role it names. A vendor is a new `roles/fake_<vendor>/` that loads a
-fake driver for the models its profiles name, and a row in
-[ASSUMPTIONS.md](ASSUMPTIONS.md) for each behaviour it fakes.
+A profile is a new `profiles/<profile>.yml`:
+
+```yaml
+---
+profile:
+  vendor: nvidia            # roles/fake_<vendor>, or none
+  model: h100-sxm5-80gb     # a key of that role's model table
+  gpus: 8
+  roles: []                 # what else runs on the host, in order
+```
+
+A GPU model of a vendor that has a fake is a row in its model table
+(`roles/fake_nvidia/vars/main.yml`: the PCI device id and the driver's `Model`
+line), a row in the tests' expectations (`tests/discover_test.go`), and an
+[ASSUMPTIONS.md](ASSUMPTIONS.md) row with its source. A model that resets
+differently also needs that behaviour in the fake.
+
+A vendor is a new `roles/fake_<vendor>/` that loads a fake of that vendor's
+driver for the models its table lists: only what `vendors/<vendor>` reads and
+calls (for AMD, `/dev/kfd`, the render nodes and `amd-smi`). Copy
+`roles/fake_nvidia` and add its rows to ASSUMPTIONS.md.
 
 ## Debug a scenario
 
@@ -78,5 +97,8 @@ uv run molecule -c molecule/base.yml verify -s no-gpu
 uv run molecule -c molecule/base.yml login -s no-gpu -h ubuntu2604
 uv run molecule -c molecule/base.yml destroy -s no-gpu
 ```
+
+`fake_nvidia`'s module is GPL-2.0, as a module using the kernel's PCI core must
+be. It is built and loaded only in the test VMs and never ships with gpuzap.
 
 A VM's console log is in `~/.ansible/tmp/molecule.*.<scenario>/vms/<platform>/console.log`.

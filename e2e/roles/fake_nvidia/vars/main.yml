@@ -1,0 +1,10 @@
+---
+# The models a profile may name: their PCI device id under vendor 10de and the
+# Model line of the driver's information file (ASSUMPTIONS.md E1 to E3).
+fake_nvidia_models:
+  h100-sxm5-80gb:
+    pci_device: "0x2330"
+    name: NVIDIA H100 80GB HBM3
+  h200-sxm-141gb:
+    pci_device: "0x2335"
+    name: NVIDIA H200

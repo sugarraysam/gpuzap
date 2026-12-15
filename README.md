@@ -148,4 +148,5 @@ Each level fakes less than the one before it:
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE). The BPF C sources (`*.bpf.c`) are dual MIT/GPL-2.0, because
-the kernel only lets GPL-compatible programs read its structs.
+the kernel only lets GPL-compatible programs read its structs. The e2e test
+module (`e2e/roles/fake_nvidia`) is GPL-2.0 and never ships with gpuzap.

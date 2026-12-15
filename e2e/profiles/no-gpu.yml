@@ -3,3 +3,4 @@
 profile:
   vendor: none
   gpus: 0
+  roles: []

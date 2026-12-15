@@ -77,7 +77,8 @@
       - "{{ accel }}"
       - -cpu
       - "{{ 'max' if accel == 'tcg' else 'host' }}"
-    machine: "{{ ['-machine', 'virt', '-drive', 'if=pflash,format=raw,readonly=on,file=' ~ firmware] if arch == 'arm64' else ['-machine', 'q35'] }}"
+    # fake_nvidia needs ACPI off on arm64: e2e/ASSUMPTIONS.md E7.
+    machine: "{{ ['-machine', 'virt,acpi=off', '-drive', 'if=pflash,format=raw,readonly=on,file=' ~ firmware] if arch == 'arm64' else ['-machine', 'q35'] }}"
     common:
       - -name
       - "{{ platform.name }}"
