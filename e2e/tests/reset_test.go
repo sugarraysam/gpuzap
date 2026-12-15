@@ -5,6 +5,7 @@ package tests
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
@@ -24,9 +25,18 @@ func resetCounts(t *testing.T) []int {
 	return counts
 }
 
-func setHealth(t *testing.T, minor int, health string) {
+// exemptCgroups are the cgroups gpuzap moves into to open cordoned GPUs during a reset.
+func exemptCgroups(t *testing.T) []string {
 	t.Helper()
-	require.NoError(t, os.WriteFile(fmt.Sprintf("/proc/fake_nvidia/%d/health", minor), []byte(health), 0o644))
+	dirs, err := filepath.Glob("/sys/fs/cgroup/gpuzap-exempt-*")
+	require.NoError(t, err)
+	return dirs
+}
+
+// setGPU0Health sets gpu0's fault: ok, unhealthy, broken or fail-reset.
+func setGPU0Health(t *testing.T, health string) {
+	t.Helper()
+	require.NoError(t, os.WriteFile("/proc/fake_nvidia/0/health", []byte(health), 0o644))
 }
 
 // requireResetOnly checks that exactly the GPUs in reset were reset once since before.
@@ -43,7 +53,7 @@ func TestReset(t *testing.T) {
 	needHostDaemons(t)
 	tests := []struct {
 		name       string
-		health     string // gpu0's fault before the run
+		health     string // gpu0's fault before the run: unhealthy, broken or fail-reset
 		prepare    string // what gpuzap does to gpu0 before the reset: drain, cordon or nothing
 		args       string
 		wantErr    string // empty: the reset succeeds
@@ -95,13 +105,23 @@ func TestReset(t *testing.T) {
 			wantReset:  []int{0},
 			wantStatus: "NotReady",
 		},
+		{
+			name:       "a reset that fails resets nothing and leaves the GPU cordoned",
+			prepare:    "drain",
+			health:     "fail-reset",
+			args:       "reset gpu0",
+			wantErr:    "reset gpu0: ",
+			wantStatus: "Ready,Cordoned",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			restoreHost(t)
-			t.Cleanup(func() { setHealth(t, 0, "ok") })
+			t.Cleanup(func() { setGPU0Health(t, "ok") })
 			if tt.health != "" {
-				setHealth(t, 0, tt.health)
+				setGPU0Health(t, tt.health)
+			}
+			if tt.health == "unhealthy" || tt.health == "broken" {
 				require.True(t, strings.HasPrefix(status(t, "gpu0"), "NotReady"), "the fault shows before the reset")
 			}
 			if tt.prepare != "" {
@@ -125,6 +145,20 @@ func TestReset(t *testing.T) {
 			require.True(t, active(t, "nvidia-persistenced.service"), "a reset leaves persistenced running")
 		})
 	}
+
+	t.Run("a reset that failed succeeds when run again", func(t *testing.T) {
+		restoreHost(t)
+		t.Cleanup(func() { setGPU0Health(t, "ok") })
+		mustGpuzap(t, "drain", "gpu0")
+		setGPU0Health(t, "fail-reset")
+		before := resetCounts(t)
+		_, err := gpuzap(t, "reset", "gpu0")
+		require.Error(t, err)
+		requireResetOnly(t, before)
+		require.Contains(t, mustGpuzap(t, "reset", "gpu0"), "gpu0 reset")
+		requireResetOnly(t, before, 0)
+		require.Empty(t, exemptCgroups(t), "no run is left exempt from the cordon")
+	})
 
 	t.Run("drain all, reset all, uncordon all", func(t *testing.T) {
 		restoreHost(t)
