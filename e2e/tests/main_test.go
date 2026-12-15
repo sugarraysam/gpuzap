@@ -23,6 +23,8 @@ type Profile struct {
 	Model  string   `json:"model"`
 	GPUs   int      `json:"gpus"`
 	Roles  []string `json:"roles"`
+	// Runtime is the container runtime of a Kubernetes profile: containerd or crio.
+	Runtime string `json:"runtime"`
 }
 
 var profile Profile

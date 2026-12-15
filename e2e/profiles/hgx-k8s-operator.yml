@@ -5,4 +5,5 @@ profile:
   vendor: nvidia
   gpus: 8
   memory_mb: 4096
+  runtime: containerd
   roles: [nvidia_host_daemons, kubernetes, gpu_device_plugin, nvidia_gpu_operator_layout]

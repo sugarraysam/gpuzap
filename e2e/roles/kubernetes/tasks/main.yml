@@ -1,46 +1,37 @@
 ---
-- name: Add CRI-O's apt key
+- name: Download the CNI plugins
   ansible.builtin.get_url:
-    url: https://download.opensuse.org/repositories/isv:/cri-o:/stable:/{{ kubernetes_crio_minor }}/deb/Release.key
-    dest: /etc/apt/keyrings/cri-o.asc
+    url: "{{ kubernetes_cni_url }}"
+    checksum: sha256:{{ kubernetes_cni_url }}.sha256
+    dest: /usr/local/lib/cni-plugins-{{ kubernetes_cni_version }}.tgz
     mode: "0644"
+    timeout: 600
+  vars:
+    kubernetes_cni_url: https://github.com/containernetworking/plugins/releases/download/v{{ kubernetes_cni_version }}/cni-plugins-linux-{{ kubernetes_arch }}-v{{ kubernetes_cni_version }}.tgz
 
-- name: Add CRI-O's apt repository
-  ansible.builtin.copy:
-    content: >
-      deb [signed-by=/etc/apt/keyrings/cri-o.asc]
-      https://download.opensuse.org/repositories/isv:/cri-o:/stable:/{{ kubernetes_crio_minor }}/deb/ /
-    dest: /etc/apt/sources.list.d/cri-o.list
-    mode: "0644"
+- name: Make the CNI directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "0755"
+  loop: [/opt/cni/bin, /etc/cni/net.d]
 
-- name: Install CRI-O and the CNI plugins
-  ansible.builtin.apt:
-    name: [cri-o, containernetworking-plugins]
-    update_cache: true
-    lock_timeout: 600
-
-- name: Give CRI-O the CNI plugins
-  ansible.builtin.copy:
-    content: |
-      [crio.network]
-      plugin_dirs = ["/opt/cni/bin/", "/usr/lib/cni/"]
-    dest: /etc/crio/crio.conf.d/90-gpuzap-e2e.conf
-    mode: "0644"
-  register: kubernetes_crio_conf
-
-- name: Turn on CRI-O's bridge network
-  ansible.builtin.copy:
-    src: /etc/cni/net.d/10-crio-bridge.conflist.disabled
-    dest: /etc/cni/net.d/10-crio-bridge.conflist
+- name: Install the CNI plugins
+  ansible.builtin.unarchive:
+    src: /usr/local/lib/cni-plugins-{{ kubernetes_cni_version }}.tgz
+    dest: /opt/cni/bin
     remote_src: true
+    creates: /opt/cni/bin/bridge
+
+- name: Configure the pod network
+  ansible.builtin.copy:
+    src: 10-bridge.conflist
+    dest: /etc/cni/net.d/10-bridge.conflist
     mode: "0644"
   register: kubernetes_cni_conf
 
-- name: Start CRI-O
-  ansible.builtin.systemd_service:
-    name: crio.service
-    enabled: true
-    state: "{{ 'restarted' if kubernetes_crio_conf.changed or kubernetes_cni_conf.changed else 'started' }}"
+- name: Install the {{ kubernetes_runtime }} container runtime
+  ansible.builtin.include_tasks: "{{ kubernetes_runtime }}.yml"
 
 - name: Download k3s
   ansible.builtin.get_url:
@@ -50,19 +41,18 @@
     mode: "0755"
     timeout: 600
   vars:
-    kubernetes_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
     kubernetes_k3s_asset: "{{ 'k3s-arm64' if kubernetes_arch == 'arm64' else 'k3s' }}"
 
 - name: Link k3s and kubectl
   ansible.builtin.file:
-    src: /usr/local/lib/{{ 'k3s-arm64' if ansible_architecture == 'aarch64' else 'k3s' }}
+    src: /usr/local/lib/{{ 'k3s-arm64' if kubernetes_arch == 'arm64' else 'k3s' }}
     dest: /usr/local/bin/{{ item }}
     state: link
   loop: [k3s, kubectl]
 
 - name: Install the k3s unit
-  ansible.builtin.copy:
-    src: k3s.service
+  ansible.builtin.template:
+    src: k3s.service.j2
     dest: /etc/systemd/system/k3s.service
     mode: "0644"
 
@@ -82,4 +72,3 @@
   delay: 5
   until: kubernetes_ready.rc == 0
   changed_when: false
-
