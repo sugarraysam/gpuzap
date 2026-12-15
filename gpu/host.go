@@ -9,5 +9,6 @@ type Host interface {
 	UnitManager
 	ContainerManager
 	Locker
+	Inspector
 	HolderPolicy() HolderPolicy
 }

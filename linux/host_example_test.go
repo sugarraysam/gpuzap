@@ -15,7 +15,11 @@ func (myDevices) Devices(context.Context) ([]gpu.Device, error) {
 	return nil, errors.New("list your GPUs here")
 }
 
-// A vendor outside this module implements gpu.DeviceLister and gpu.Device,
+func (myDevices) Driver(context.Context) (gpu.DriverInfo, error) {
+	return gpu.DriverInfo{Name: "mydriver", Version: "1.0"}, nil
+}
+
+// A vendor outside this module implements linux.Vendor and gpu.Device,
 // and gets cordon, holders and units from linux.NewHost. Hand the result to
 // drain.Helper.
 func ExampleNewHost() {

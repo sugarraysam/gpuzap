@@ -20,7 +20,9 @@ import (
 // major is the character device major of /dev/nvidiaN (ASSUMPTIONS.md N3).
 const major = 195
 
-func New() linux.Host { return linux.NewHost(devices{root: os.DirFS("/")}, HolderPolicy()) }
+func New() linux.Host {
+	return linux.NewHost(devices{root: os.DirFS("/")}, HolderPolicy())
+}
 
 type devices struct {
 	root fs.FS

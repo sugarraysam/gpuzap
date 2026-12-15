@@ -14,5 +14,5 @@ there stays under its `internal/`. A model's reset behaviour (the `ResetGroup`
 it reports, what `Reset` resets) needs a row in the vendor's `ASSUMPTIONS.md`
 with a public source.
 
-A vendor outside this module implements `gpu.DeviceLister` and `gpu.Device`
+A vendor outside this module implements `linux.Vendor` and `gpu.Device`
 and calls `linux.NewHost`; see `ExampleNewHost` in package `linux`.

@@ -24,6 +24,11 @@ func TestScenario(t *testing.T) {
 	run(t, []step{
 		{args: "get gpus", wantErr: "emulator not initialized"},
 		{args: "emulator init --gpus 4", want: []string{"emulating 4 x h100"}},
+		{args: "get host", want: []string{"KERNEL   6.12.94\n", "DRIVER   nvidia 580.159.03\n", "nvidia-drm's hold is reset-aware   595.44.02   false "}},
+		{args: "emulator init --gpus 4 --driver 595.44.02 --kernel 6.18.2-1-generic", want: []string{"emulating 4 x h100"}},
+		{args: "get host", want: []string{"KERNEL   6.18.2-1-generic\n", "DRIVER   nvidia 595.44.02\n", "reset-aware   595.44.02   true "}},
+		{args: "emulator init --gpus 4 --driver latest", wantErr: `"latest": no version number`},
+		{args: "emulator init --gpus 4", want: []string{"emulating 4 x h100"}},
 		{args: "get gpus", want: []string{"gpu3   Ready    H100 SXM5 80GB   0000:04:00.0   0000:04:00.0"}},
 		{args: "emulator hold gpu2 --container 4f1c2a9e8d7b6c5a", want: []string{"pid 1002 holds gpu2"}},
 		{args: "get holders gpu2", want: []string{
