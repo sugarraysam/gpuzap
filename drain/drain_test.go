@@ -56,7 +56,7 @@ func newEmulator(t *testing.T) *emulator {
 }
 
 func (e *emulator) helper() drain.Helper {
-	return drain.Helper{Host: e.view, Out: e.out, Timeout: time.Second, PollInterval: time.Millisecond}
+	return drain.Helper{Host: e.view, Out: e.out, Timeout: time.Second, PollInterval: time.Millisecond, ReattachTimeout: 50 * time.Millisecond}
 }
 
 func (e *emulator) gpus(names ...string) []gpu.Device {

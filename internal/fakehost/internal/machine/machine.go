@@ -33,7 +33,9 @@ type State struct {
 	CrashLooping []Process `json:",omitempty"`
 	Units        []Unit
 	Cordons      []Cordon
-	NextPID      int
+	// Exempt are the pids whose cgroup gpuzap exempted from the cordon.
+	Exempt  []int `json:",omitempty"`
+	NextPID int
 }
 
 // Cordon is a cordoned device file. A zero Lapses never lapses.
@@ -302,10 +304,11 @@ func (s *State) Reset(indices ...int) error {
 }
 
 // dropTolerated takes path from the holder a reset tolerates: it closes the
-// GPU for the reset and cannot reopen it through the cordon (ASSUMPTIONS.md A19).
+// GPU for the reset and cannot reopen it through the cordon unless exempt
+// (ASSUMPTIONS.md A19).
 func (s *State) dropTolerated(path string) {
 	for i := range s.Processes {
-		if p := &s.Processes[i]; p.Command == nvidia.ResetTolerates {
+		if p := &s.Processes[i]; p.Command == nvidia.ResetTolerates && !slices.Contains(s.Exempt, p.PID) {
 			p.Paths = slices.DeleteFunc(p.Paths, func(q string) bool { return q == path })
 		}
 	}

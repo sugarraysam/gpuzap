@@ -123,6 +123,11 @@ func TestReset(t *testing.T) {
 				require.Contains(t, status(t, "gpu0"), "Cordoned")
 			}
 			require.True(t, active(t, "nvidia-persistenced.service"), "a reset leaves persistenced running")
+			_, held := holders(t, "gpu0")["nvidia-persistenced.service"]
+			require.True(t, held, "persistenced opens gpu0 again after a reset under the cordon")
+			if len(tt.wantReset) > 0 {
+				require.Equal(t, "ok", readTrim(t, "/var/run/nvidia-persistenced/ack"), "persistenced closed gpu0 for the reset and opened it again")
+			}
 		})
 	}
 

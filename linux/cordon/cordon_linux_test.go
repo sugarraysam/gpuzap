@@ -307,7 +307,7 @@ func crashedRun(t *testing.T, c cordon.Cordoner, pid int, keepAlive bool) (dir s
 	m, err := ebpf.LoadPinnedMap(filepath.Join(c.PinDir, "exempt"), nil)
 	require.NoError(t, err)
 	defer m.Close()
-	require.NoError(t, m.Update(st.Ino, uint8(1), ebpf.UpdateAny))
+	require.NoError(t, m.Update(st.Ino, uint64(0), ebpf.UpdateAny))
 	kill = func() {}
 	if !keepAlive {
 		return dir, kill
@@ -411,4 +411,77 @@ func TestUnloadDropsLapsedCordons(t *testing.T) {
 
 	require.NoError(t, c.Uncordon(ctx, y))
 	require.NoFileExists(t, filepath.Join(c.PinDir, "link"), "a lapsed cordon does not keep the program")
+}
+
+// sleeper starts a process in a new cgroup under root and returns the cgroup and
+// the process, the way a daemon a reset keeps runs in its own unit.
+func sleeper(t *testing.T, root, name string) (string, int) {
+	t.Helper()
+	dir := filepath.Join(root, name+"-"+strconv.Itoa(os.Getpid()))
+	require.NoError(t, os.Mkdir(dir, 0o755))
+	fd, err := os.Open(dir)
+	require.NoError(t, err)
+	defer fd.Close()
+	cmd := exec.CommandContext(t.Context(), os.Args[0])
+	cmd.Env = append(os.Environ(), sleepEnv+"=1")
+	cmd.SysProcAttr = &syscall.SysProcAttr{UseCgroupFD: true, CgroupFD: int(fd.Fd())}
+	require.NoError(t, cmd.Start())
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait(); _ = unix.Rmdir(dir) })
+	return dir, cmd.Process.Pid
+}
+
+func TestExemptHoldersLetsTheirCgroupThrough(t *testing.T) {
+	const lease = 300 * time.Millisecond
+	f := fakeDevice(t, 50)
+	ctx := t.Context()
+	c := cordon.Cordoner{PinDir: mount(t, "bpf"), Cgroup: cgroupRoot(t)}
+	t.Cleanup(func() { _ = c.Uncordon(ctx, f) })
+	unit, pid := sleeper(t, c.Cgroup, "gpuzap-test-daemon")
+	other, _ := sleeper(t, c.Cgroup, "gpuzap-test-other")
+	require.NoError(t, c.Cordon(ctx, f, 0))
+	require.Equal(t, unix.EBUSY.Error(), openInCgroup(t, unit, f.Path))
+
+	release, err := c.ExemptHolders(ctx, []gpu.Holder{{PID: pid}, {PID: pid}, {Module: "nvidia_drm"}, {PID: 1 << 30}}, lease)
+	require.NoError(t, err)
+	require.Equal(t, unix.ENXIO.Error(), openInCgroup(t, unit, f.Path), "the holder's cgroup is exempt")
+	require.Equal(t, unix.EBUSY.Error(), openInCgroup(t, other, f.Path), "another cgroup is not")
+	require.ErrorIs(t, open(f.Path), unix.EBUSY, "nor is the caller")
+
+	time.Sleep(2 * lease)
+	require.Equal(t, unix.ENXIO.Error(), openInCgroup(t, unit, f.Path), "renewed past its lease")
+	require.NoError(t, c.Uncordon(ctx, f))
+	require.FileExists(t, filepath.Join(c.PinDir, "link"), "a pruning run keeps a live exemption")
+	require.NoError(t, c.Cordon(ctx, f, 0))
+	require.Equal(t, unix.ENXIO.Error(), openInCgroup(t, unit, f.Path))
+
+	require.NoError(t, release())
+	require.Equal(t, unix.EBUSY.Error(), openInCgroup(t, unit, f.Path), "released: cordoned again")
+	require.NoError(t, c.Uncordon(ctx, f))
+	require.NoFileExists(t, filepath.Join(c.PinDir, "link"))
+}
+
+// A run that dies stops renewing its holders' exemption: it lapses, and the
+// next run's prune drops it.
+func TestHolderExemptionLapsesWhenItsRunDies(t *testing.T) {
+	f := fakeDevice(t, 51)
+	ctx := t.Context()
+	c := cordon.Cordoner{PinDir: mount(t, "bpf"), Cgroup: cgroupRoot(t)}
+	t.Cleanup(func() { _ = c.Uncordon(ctx, f) })
+	unit, _ := sleeper(t, c.Cgroup, "gpuzap-test-daemon")
+	require.NoError(t, c.Cordon(ctx, f, 0))
+	var st unix.Stat_t
+	require.NoError(t, unix.Stat(unit, &st))
+	var now unix.Timespec
+	require.NoError(t, unix.ClockGettime(unix.CLOCK_BOOTTIME, &now))
+	m, err := ebpf.LoadPinnedMap(filepath.Join(c.PinDir, "exempt"), nil)
+	require.NoError(t, err)
+	defer m.Close()
+	require.NoError(t, m.Update(st.Ino, uint64(now.Nano())+uint64(200*time.Millisecond), ebpf.UpdateAny))
+
+	require.Equal(t, unix.ENXIO.Error(), openInCgroup(t, unit, f.Path))
+	time.Sleep(300 * time.Millisecond)
+	require.Equal(t, unix.EBUSY.Error(), openInCgroup(t, unit, f.Path), "lapsed")
+
+	require.NoError(t, c.Uncordon(ctx, f))
+	require.NoFileExists(t, filepath.Join(c.PinDir, "link"), "prune dropped the lapsed exemption")
 }

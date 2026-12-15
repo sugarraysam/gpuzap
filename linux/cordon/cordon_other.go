@@ -21,3 +21,7 @@ func (Cordoner) Cordoned(context.Context, gpu.DeviceFile) (bool, error) {
 }
 
 func (Cordoner) Exempt(context.Context) (func() error, error) { return nil, errors.ErrUnsupported }
+
+func (Cordoner) ExemptHolders(context.Context, []gpu.Holder, time.Duration) (func() error, error) {
+	return nil, errors.ErrUnsupported
+}

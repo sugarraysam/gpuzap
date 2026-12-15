@@ -2,7 +2,9 @@ package drain_test
 
 import (
 	"context"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"k8s.io/apimachinery/pkg/labels"
@@ -61,4 +63,52 @@ func TestKernelModuleBlocks(t *testing.T) {
 	err := e.helper().Drain(t.Context(), e.gpus("gpu3"), false)
 	require.EqualError(t, err, "cannot drain: gpu3 held by kernel module nvidia_drm (unload it)")
 	require.ErrorContains(t, e.helper().Reset(t.Context(), e.gpus("gpu3"), true), "gpu3 held by kernel module nvidia_drm")
+}
+
+// noHolderExemption is a host whose cordon cannot exempt a holder, the way
+// gpuzap behaved before it did.
+type noHolderExemption struct{ fakehost.Host }
+
+func (noHolderExemption) ExemptHolders(context.Context, []gpu.Holder, time.Duration) (func() error, error) {
+	return func() error { return nil }, nil
+}
+
+func TestResetKeepsPersistencedHolding(t *testing.T) {
+	tests := []struct {
+		name     string
+		exempt   bool
+		wantHeld bool
+		wantOut  string
+	}{
+		{name: "exempt, persistenced opens the GPU again", exempt: true, wantHeld: true},
+		{
+			name:    "not exempt, the cordon refuses its reopen",
+			wantOut: "warning: gpu3 held by pid 1000 (nvidia-persistenced) in unit nvidia-persistenced.service before the reset, and not after\n",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEmulator(t)
+			if !tt.exempt {
+				e.view = noHolderExemption{e.host}
+			}
+			require.NoError(t, e.helper().Drain(t.Context(), e.gpus("gpu3"), false))
+			e.out.Reset()
+
+			require.NoError(t, e.helper().Reset(t.Context(), e.gpus("gpu3"), false))
+			holders, err := e.host.Holders(t.Context(), []gpu.DeviceFile{e.gpus("gpu3")[0].Info().File})
+			require.NoError(t, err)
+			held := slices.ContainsFunc(holders, func(h gpu.Holder) bool { return h.Command == "nvidia-persistenced" })
+			require.Equal(t, tt.wantHeld, held)
+			require.Equal(t, tt.wantOut+"gpu3 reset\n", e.out.String())
+			require.Empty(t, exempted(t, e), "the exemption ends with the reset")
+		})
+	}
+}
+
+func exempted(t *testing.T, e *emulator) []int {
+	t.Helper()
+	pids, err := e.host.Exempted()
+	require.NoError(t, err)
+	return pids
 }

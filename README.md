@@ -10,7 +10,7 @@ drains nodes.
 |---|---|
 | Node | GPU (`gpu.Device`) |
 | Pod on a node | process holding `/dev/nvidiaN` (`gpu.Holder`) |
-| `cordon` | new opens of the GPU fail with `EBUSY` (an eBPF cgroup device program); gpuzap's own reset is exempt. The cordons a drain takes are leased while it runs, so a gpuzap that dies fails open |
+| `cordon` | new opens of the GPU fail with `EBUSY` (an eBPF cgroup device program); gpuzap's own reset is exempt, and so are the daemons it keeps, such as nvidia-persistenced, while the reset runs. The cordons a drain takes are leased while it runs, so a gpuzap that dies fails open |
 | `drain` | cordon, stop the systemd units and the Kubernetes containers that hold the GPU, keep the vendor's daemons, refuse if anything else holds it |
 | `uncordon` | reopen the GPU and restart the stopped units; the kubelet restarts the stopped containers |
 | — | `reset`: reset drained GPUs and check their health; they stay cordoned until `uncordon`. It refuses, changing nothing, a GPU that is not drained, or one that resets together with a GPU not named |

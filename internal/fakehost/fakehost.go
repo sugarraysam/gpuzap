@@ -219,3 +219,12 @@ func (h Host) UnitActive(name string) (active bool, err error) {
 	})
 	return active, err
 }
+
+// Exempted lists the pids whose cgroup gpuzap exempted from the cordon.
+func (h Host) Exempted() (pids []int, err error) {
+	err = h.store.View(func(s *machine.State) error {
+		pids = slices.Clone(s.Exempt)
+		return nil
+	})
+	return pids, err
+}

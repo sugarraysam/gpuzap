@@ -19,4 +19,9 @@ type Cordoner interface {
 	// cordoned devices until release is called, so a reset tool that opens
 	// the device is not cordoned out.
 	Exempt(ctx context.Context) (release func() error, err error)
+	// ExemptHolders lets the holders, and whatever runs beside them in their
+	// unit or container, open cordoned devices until release, so a daemon a
+	// reset closes the device for can open it again. The exemption lapses
+	// after lease unless the caller is alive to renew it.
+	ExemptHolders(ctx context.Context, holders []Holder, lease time.Duration) (release func() error, err error)
 }

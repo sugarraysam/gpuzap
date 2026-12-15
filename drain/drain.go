@@ -52,7 +52,13 @@ type Helper struct {
 	LockTimeout time.Duration
 	// Observer, when set, sees each phase of a run start and end.
 	Observer PhaseObserver
+	// ReattachTimeout overrides DefaultReattachTimeout.
+	ReattachTimeout time.Duration
 }
+
+// DefaultReattachTimeout is how long a reset waits for the holders it kept,
+// such as nvidia-persistenced, to hold the GPUs again before it warns.
+const DefaultReattachTimeout = 5 * time.Second
 
 // ErrPartialResetGroup is the error Reset returns when a device given shares
 // its reset group with a device not given.
@@ -428,7 +434,7 @@ func (h Helper) resetAndCheck(ctx context.Context, group []gpu.Device, held clas
 		return fmt.Errorf("exempt gpuzap from the cordon: %w", err)
 	}
 	defer func() { err = errors.Join(err, release()) }()
-	undo, err := h.aroundReset(ctx, held)
+	undo, err := h.aroundReset(ctx, group, held)
 	defer func() { err = errors.Join(err, restore(ctx, undo)) }()
 	if err != nil {
 		return err
@@ -460,9 +466,16 @@ func (h Helper) resetAndCheck(ctx context.Context, group []gpu.Device, held clas
 	})
 }
 
-// aroundReset runs each kind's duringReset; undo reverts them in reverse,
-// including those that ran before one failed.
-func (h Helper) aroundReset(ctx context.Context, c classified) (undo func(context.Context) error, err error) {
+// aroundReset exempts the holders that stay from the cordon, then runs each
+// kind's DuringReset; undo reverts them in reverse, including those that ran
+// before one failed.
+func (h Helper) aroundReset(ctx context.Context, devices []gpu.Device, c classified) (undo func(context.Context) error, err error) {
+	var kept []gpu.Holder
+	for _, holder := range c.holders {
+		if holder.Action == kind.Keep {
+			kept = append(kept, holder.Holder)
+		}
+	}
 	var undos []func(context.Context) error
 	undo = func(ctx context.Context) error {
 		var errs []error
@@ -471,6 +484,11 @@ func (h Helper) aroundReset(ctx context.Context, c classified) (undo func(contex
 		}
 		return errors.Join(errs...)
 	}
+	u, err := h.exemptKept(ctx, devices, kept)
+	if err != nil {
+		return undo, err
+	}
+	undos = append(undos, u)
 	for _, k := range c.kinds {
 		u, err := k.DuringReset(ctx, kind.Of(c.holders, k))
 		if err != nil {
@@ -481,14 +499,66 @@ func (h Helper) aroundReset(ctx context.Context, c classified) (undo func(contex
 	return undo, nil
 }
 
+// exemptKept exempts the kept holders from the cordon: a reset may close the
+// GPU for them and expect them to open it again (vendors/nvidia ASSUMPTIONS.md N10).
+func (h Helper) exemptKept(ctx context.Context, devices []gpu.Device, kept []gpu.Holder) (func(context.Context) error, error) {
+	procs := slices.DeleteFunc(slices.Clone(kept), func(holder gpu.Holder) bool { return holder.PID <= 0 })
+	if len(procs) == 0 {
+		return func(context.Context) error { return nil }, nil
+	}
+	release, err := h.Host.ExemptHolders(ctx, procs, cmp.Or(h.Lease, DefaultLease))
+	if err != nil {
+		return func(context.Context) error { return nil }, fmt.Errorf("exempt the holders a reset keeps from the cordon: %w", err)
+	}
+	return func(ctx context.Context) error {
+		h.warnDetached(ctx, devices, procs)
+		return release()
+	}, nil
+}
+
+// warnDetached prints each kept holder that held a GPU before the reset and
+// does not after it.
+func (h Helper) warnDetached(ctx context.Context, devices []gpu.Device, kept []gpu.Holder) {
+	deadline := time.Now().Add(cmp.Or(h.ReattachTimeout, DefaultReattachTimeout))
+	for {
+		holders, err := h.Host.Holders(ctx, files(devices))
+		if err != nil {
+			h.printf("warning: cannot tell whether %s hold the GPUs again: %v\n", commands(kept), err)
+			return
+		}
+		missing := slices.DeleteFunc(slices.Clone(kept), func(k gpu.Holder) bool {
+			return slices.ContainsFunc(holders, func(x gpu.Holder) bool { return x.PID == k.PID && x.Path == k.Path })
+		})
+		if len(missing) == 0 {
+			return
+		}
+		if time.Now().After(deadline) || ctx.Err() != nil {
+			for _, m := range missing {
+				h.printf("warning: %s before the reset, and not after\n", describe(devices, m))
+			}
+			return
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(h.poll()):
+		}
+	}
+}
+
+func commands(holders []gpu.Holder) string {
+	var out []string
+	for _, holder := range holders {
+		if !slices.Contains(out, holder.Command) {
+			out = append(out, holder.Command)
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func (h Helper) poll() time.Duration { return cmp.Or(h.PollInterval, 500*time.Millisecond) }
+
 func (h Helper) waitReleased(ctx context.Context, devices []gpu.Device) error {
-	timeout, poll := h.Timeout, h.PollInterval
-	if timeout == 0 {
-		timeout = 30 * time.Second
-	}
-	if poll == 0 {
-		poll = 500 * time.Millisecond
-	}
+	timeout, poll := cmp.Or(h.Timeout, 30*time.Second), h.poll()
 	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {

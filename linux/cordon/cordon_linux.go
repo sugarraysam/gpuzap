@@ -7,8 +7,10 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cilium/ebpf"
@@ -148,7 +150,7 @@ func (c Cordoner) Exempt(_ context.Context) (func() error, error) {
 		return nil, errors.Join(err, os.Remove(dir))
 	}
 	defer m.Close()
-	if err := m.exempt.Update(st.Ino, uint8(1), ebpf.UpdateAny); err != nil {
+	if err := m.exempt.Update(st.Ino, uint64(0), ebpf.UpdateAny); err != nil {
 		return nil, errors.Join(fmt.Errorf("exempt cgroup %s: %w", dir, err), undo())
 	}
 	if err := moveTo(dir); err != nil {
@@ -173,20 +175,143 @@ func (c Cordoner) unexempt(home, dir string, id uint64) error {
 	return errors.Join(err, c.unloadIfUnused(m))
 }
 
+// ExemptHolders lets every process in the cgroups the holders run in open
+// cordoned devices until release. The exemption is leased and renewed until
+// release, so it lapses once this process dies. Holders in the root cgroup,
+// which would exempt every process in it, and holders that exited are skipped.
+func (c Cordoner) ExemptHolders(ctx context.Context, holders []gpu.Holder, lease time.Duration) (func() error, error) {
+	if lease <= 0 {
+		return nil, errors.New("exempting a holder needs a lease above zero")
+	}
+	ids, err := holderCgroups(holders)
+	if err != nil || len(ids) == 0 {
+		return func() error { return nil }, err
+	}
+	if err := c.setExempt(ids, lease); err != nil {
+		return nil, errors.Join(err, c.dropExempt(ids))
+	}
+	renewCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
+	var (
+		wg       sync.WaitGroup
+		renewErr error
+	)
+	wg.Go(func() {
+		tick := time.NewTicker(lease / 3)
+		defer tick.Stop()
+		for {
+			select {
+			case <-renewCtx.Done():
+				return
+			case <-tick.C:
+			}
+			if err := c.setExempt(ids, lease); err != nil {
+				renewErr = fmt.Errorf("renew the exemption: %w", err)
+			}
+		}
+	})
+	return func() error {
+		stop()
+		wg.Wait()
+		return errors.Join(renewErr, c.dropExempt(ids))
+	}, nil
+}
+
+func holderCgroups(holders []gpu.Holder) ([]uint64, error) {
+	var ids []uint64
+	for _, h := range holders {
+		if h.PID <= 0 {
+			continue
+		}
+		dir, err := cgroupOf(strconv.Itoa(h.PID))
+		if errors.Is(err, os.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("pid %d: %w", h.PID, err)
+		}
+		if dir == DefaultCgroup {
+			continue
+		}
+		var st unix.Stat_t
+		if err := unix.Stat(dir, &st); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return nil, err
+		}
+		if !slices.Contains(ids, st.Ino) {
+			ids = append(ids, st.Ino)
+		}
+	}
+	return ids, nil
+}
+
+func (c Cordoner) setExempt(ids []uint64, lease time.Duration) error {
+	unlock, err := c.lock(true)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m, err := c.load()
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	at, err := lapsesAt(lease)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		if err := m.exempt.Update(id, at, ebpf.UpdateAny); err != nil {
+			return fmt.Errorf("exempt cgroup %d: %w", id, err)
+		}
+	}
+	return nil
+}
+
+func (c Cordoner) dropExempt(ids []uint64) error {
+	unlock, err := c.lock(false)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	m, err := c.pinned()
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	defer m.Close()
+	var errs []error
+	for _, id := range ids {
+		if err := m.exempt.Delete(id); err != nil && !errors.Is(err, ebpf.ErrKeyNotExist) {
+			errs = append(errs, err)
+		}
+	}
+	return errors.Join(append(errs, c.unloadIfUnused(m))...)
+}
+
 // ownCgroup is the cgroup v2 directory of the calling process.
-func ownCgroup() (string, error) {
-	f, err := os.Open("/proc/self/cgroup")
+func ownCgroup() (string, error) { return cgroupOf("self") }
+
+// cgroupOf is the cgroup v2 directory of process pid, under DefaultCgroup.
+func cgroupOf(pid string) (string, error) {
+	path := "/proc/" + pid + "/cgroup"
+	f, err := os.Open(path)
 	if err != nil {
 		return "", err
 	}
 	defer f.Close()
 	scan := bufio.NewScanner(f)
 	for scan.Scan() {
-		if path, ok := strings.CutPrefix(scan.Text(), "0::"); ok {
-			return filepath.Join(DefaultCgroup, path), nil
+		if dir, ok := strings.CutPrefix(scan.Text(), "0::"); ok {
+			return filepath.Join(DefaultCgroup, dir), nil
 		}
 	}
-	return "", errors.Join(scan.Err(), errors.New("no cgroup v2 entry in /proc/self/cgroup"))
+	return "", errors.Join(scan.Err(), fmt.Errorf("no cgroup v2 entry in %s", path))
 }
 
 // moveTo moves every thread of the calling process into the cgroup at dir.
@@ -243,7 +368,11 @@ func (c Cordoner) pinned() (maps, error) {
 	if err != nil {
 		return maps{}, errors.Join(err, cordoned.Close())
 	}
-	return maps{cordoned: cordoned, exempt: exempt}, nil
+	m := maps{cordoned: cordoned, exempt: exempt}
+	if exempt.ValueSize() != 8 {
+		return maps{}, errors.Join(fmt.Errorf("the cordon at %s is an older gpuzap's: uncordon every GPU with it, or reboot", c.pinDir()), m.Close())
+	}
+	return m, nil
 }
 
 func (c Cordoner) load() (maps, error) {
@@ -294,14 +423,15 @@ func (c Cordoner) unloadIfUnused(m maps) error {
 	if err := errors.Join(c.prune(m), dropLapsed(m.cordoned)); err != nil {
 		return err
 	}
-	if !empty[cordonDevice, uint64](m.cordoned) || !empty[uint64, uint8](m.exempt) {
+	if !empty[cordonDevice, uint64](m.cordoned) || !empty[uint64, uint64](m.exempt) {
 		return nil
 	}
 	return c.unpin("cordoned", "exempt", "link")
 }
 
 // prune drops the exemptions of runs that died while exempt. Under the pin
-// lock a live exempt run is inside its cgroup, so an empty one is stale.
+// lock a live exempt run is inside its cgroup, so an empty one is stale. A
+// leased exemption of a holder's cgroup stays until its lease lapses.
 func (c Cordoner) prune(m maps) error {
 	dirs, err := filepath.Glob(filepath.Join(c.cgroup(), exemptPrefix+"*"))
 	if err != nil {
@@ -328,13 +458,16 @@ func (c Cordoner) prune(m maps) error {
 			}
 		}
 	}
+	now, err := bootNanos()
+	if err != nil {
+		return errors.Join(append(errs, err)...)
+	}
 	var (
-		id    uint64
-		v     uint8
-		stale []uint64
+		id, at uint64
+		stale  []uint64
 	)
-	for iter := m.exempt.Iterate(); iter.Next(&id, &v); {
-		if !live[id] {
+	for iter := m.exempt.Iterate(); iter.Next(&id, &at); {
+		if at == 0 && !live[id] || lapsed(at, now) {
 			stale = append(stale, id)
 		}
 	}

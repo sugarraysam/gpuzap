@@ -46,7 +46,7 @@ func TestScenario(t *testing.T) {
 		{args: "reset 0000:02:00.0", want: []string{"gpu1 reset", "took ", ": lock ", ", reset ", ", health "}},
 		{args: "get gpus", want: []string{"gpu1   Ready,Cordoned"}},
 		{args: "uncordon gpu1", want: []string{"gpu1 uncordoned"}},
-		{args: "get holders gpu1", wantNot: []string{"nvidia-persistenced"}},
+		{args: "get holders gpu1", want: []string{"gpu1   1000   nvidia-persistenced"}},
 		{args: "get holders gpu3", want: []string{"gpu3   1000   nvidia-persistenced"}},
 		{args: "emulator fault gpu0 --broken", want: []string{"gpu0 faulted"}},
 		{args: "drain gpu0"},
@@ -88,13 +88,13 @@ func TestDriverContainerScenario(t *testing.T) {
 	const driver = "--pod gpu-operator/nvidia-driver-daemonset-x/nvidia-driver"
 	run(t, []step{
 		{args: "emulator init --gpus 8", want: []string{"emulating 8 x h100"}},
-		{args: "emulator unit stop nvidia-persistenced.service"},
+		{args: "emulator stop nvidia-persistenced.service", want: []string{"nvidia-persistenced.service stopped"}},
 		{args: "emulator hold gpu3 gpu5 --command nvidia-persistenced " + driver, want: []string{"pid 1002 holds gpu3, gpu5"}},
 		{args: "get holders gpu3", want: []string{"gpu-operator/nvidia-driver-daemonset-x/nvidia-driver   keep"}},
 		{args: "drain gpu3", want: []string{"evicting unit nvidia-dcgm.service", "gpu3 drained"}},
 		{args: "reset gpu3", want: []string{"gpu3 reset"}},
 		{args: "uncordon gpu3", want: []string{"gpu3 uncordoned"}},
-		{args: "get holders gpu3", wantNot: []string{"nvidia-persistenced"}},
+		{args: "get holders gpu3", want: []string{"gpu3   1002   nvidia-persistenced"}, wantNot: []string{"1000"}},
 		{args: "emulator hold gpu5 --command nvidia-smi " + driver, want: []string{"pid 1004 holds gpu5"}},
 		{args: "drain gpu5 --evict-pods all", wantErr: "gpu5 held by pid 1004 (nvidia-smi) in pod gpu-operator/nvidia-driver-daemonset-x container nvidia-driver, which shares its container with nvidia-persistenced"},
 	})

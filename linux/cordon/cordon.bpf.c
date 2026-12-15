@@ -19,13 +19,22 @@ struct {
 	__type(value, __u64);
 } cordoned SEC(".maps");
 
-// Cgroup ids whose processes are let through: gpuzap's own reset.
+// Cgroup ids whose processes are let through, valued as in cordoned: gpuzap's
+// own reset (0), and the daemons a reset keeps (a lease gpuzap renews).
 struct {
 	__uint(type, BPF_MAP_TYPE_HASH);
 	__uint(max_entries, 64);
 	__type(key, __u64);
-	__type(value, __u8);
+	__type(value, __u64);
 } exempt SEC(".maps");
+
+static __always_inline int live(__u64 *lapses)
+{
+	if (!lapses)
+		return 0;
+	__u64 at = *lapses;
+	return at == 0 || bpf_ktime_get_boot_ns() < at;
+}
 
 // Only opens are gated: a container runtime must still be able to mknod the
 // device into a new container that lists it.
@@ -36,11 +45,7 @@ static __always_inline int is_cordoned(struct bpf_cgroup_dev_ctx *ctx)
 	if (!((ctx->access_type >> 16) & (BPF_DEVCG_ACC_READ | BPF_DEVCG_ACC_WRITE)))
 		return 0;
 	struct device dev = { .major = ctx->major, .minor = ctx->minor };
-	__u64 *lapses = bpf_map_lookup_elem(&cordoned, &dev);
-	if (!lapses)
-		return 0;
-	__u64 at = *lapses;
-	return at == 0 || bpf_ktime_get_boot_ns() < at;
+	return live(bpf_map_lookup_elem(&cordoned, &dev));
 }
 
 // Opening a cordoned character device fails with EBUSY: try again later.
@@ -50,7 +55,7 @@ int cordon(struct bpf_cgroup_dev_ctx *ctx)
 	if (!is_cordoned(ctx))
 		return 1;
 	__u64 cgroup = bpf_get_current_cgroup_id();
-	if (bpf_map_lookup_elem(&exempt, &cgroup))
+	if (live(bpf_map_lookup_elem(&exempt, &cgroup)))
 		return 1;
 	bpf_set_retval(-EBUSY);
 	return 0;

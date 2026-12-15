@@ -3,6 +3,21 @@
 # (vendors/nvidia ASSUMPTIONS.md N4, N6).
 set -eu
 
+# A reset asks nvidia-persistenced to close the GPU first and open it again
+# after, from its own cgroup (vendors/nvidia N10, e2e/ASSUMPTIONS.md E16).
+persistenced() {
+	run=/var/run/nvidia-persistenced
+	[ -s "$run/nvidia-persistenced.pid" ] || return 0
+	rm -f "$run/ack"
+	echo "$1 $2" >"$run/request"
+	kill -USR1 "$(cat "$run/nvidia-persistenced.pid")" 2>/dev/null || return 0
+	i=0
+	while [ ! -e "$run/ack" ] && [ $i -lt 50 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+}
+
 id='' action=''
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -22,10 +37,13 @@ for dir in /proc/driver/nvidia/gpus/*; do
 	[ "$id" = "$bdf" ] || [ "$id" = "$uuid" ] || continue
 	case $action in
 	reset)
+		persistenced close "/dev/nvidia$minor"
 		if ! echo 1 2>/dev/null >"/proc/fake_nvidia/$minor/reset"; then
+			persistenced open "/dev/nvidia$minor"
 			echo "GPU $bdf: In use by another client" >&2
 			exit 255
 		fi
+		persistenced open "/dev/nvidia$minor"
 		echo "GPU $bdf was successfully reset."
 		;;
 	uuid)

@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/coreos/go-systemd/v22/daemon"
@@ -21,7 +22,7 @@ import (
 
 // personas are the daemons gpu-hold stands in for, by command name.
 var personas = map[string][]string{
-	"nvidia-persistenced": {"-fork", "-pidfile", "/var/run/nvidia-persistenced/nvidia-persistenced.pid", "-skip-busy", "all"},
+	"nvidia-persistenced": {"-fork", "-pidfile", "/var/run/nvidia-persistenced/nvidia-persistenced.pid", "-skip-busy", "-rpc", "/var/run/nvidia-persistenced", "all"},
 	"nv-hostengine":       {"-skip-busy", "all"},
 	"nv-fabricmanager":    {"-fork", "-pidfile", "/var/run/nvidia-fabricmanager/nv-fabricmanager.pid"},
 }
@@ -45,6 +46,7 @@ func run() error {
 	pidFile := fs.String("pidfile", "", "with -fork, write the child's PID here")
 	mmap := fs.Bool("mmap", false, "map each device and close it, so only the mapping holds it")
 	skipBusy := fs.Bool("skip-busy", false, "skip a device whose open fails with EBUSY (cordoned)")
+	rpc := fs.String("rpc", "", "on SIGUSR1, close or open the device DIR/request names and write DIR/ack, as nvidia-smi asks persistenced around a reset")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -62,11 +64,55 @@ func run() error {
 	if err := ready(); err != nil {
 		return err
 	}
-	fmt.Printf("holding %d of %d devices\n", held, len(paths))
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	<-sig
-	return nil
+	fmt.Printf("holding %d of %d devices\n", len(held), len(paths))
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+	request := make(chan os.Signal, 1)
+	if *rpc != "" {
+		signal.Notify(request, syscall.SIGUSR1)
+	}
+	for {
+		select {
+		case <-stop:
+			return nil
+		case <-request:
+			if err := answer(*rpc, held); err != nil {
+				fmt.Fprintln(os.Stderr, "gpu-hold:", err)
+			}
+		}
+	}
+}
+
+// answer closes or opens one device, as nvidia-persistenced does when
+// nvidia-smi resets a GPU (e2e/ASSUMPTIONS.md E16). A reopen the cordon
+// refuses leaves the device closed, the way the daemon logs and moves on.
+func answer(dir string, held map[string]int) error {
+	req, err := os.ReadFile(filepath.Join(dir, "request"))
+	if err != nil {
+		return err
+	}
+	verb, path, _ := strings.Cut(strings.TrimSpace(string(req)), " ")
+	result := "ok"
+	switch verb {
+	case "close":
+		if fd, ok := held[path]; ok && fd >= 0 {
+			delete(held, path)
+			err = unix.Close(fd)
+		}
+	case "open":
+		var fd int
+		fd, err = unix.Open(path, unix.O_RDWR|unix.O_CLOEXEC, 0)
+		if err == nil {
+			held[path] = fd
+		}
+	default:
+		err = fmt.Errorf("unknown request %q", req)
+	}
+	if err != nil {
+		result = err.Error()
+		fmt.Fprintf(os.Stderr, "gpu-hold: %s %s: %v\n", verb, path, err)
+	}
+	return os.WriteFile(filepath.Join(dir, "ack"), []byte(result+"\n"), 0o644)
 }
 
 func expand(args []string) ([]string, error) {
@@ -85,9 +131,10 @@ func expand(args []string) ([]string, error) {
 	return paths, nil
 }
 
-// hold opens every path and keeps it open or mapped for the life of the process.
-func hold(paths []string, mmap, skipBusy bool) (int, error) {
-	held := 0
+// hold opens every path and keeps it open or mapped for the life of the
+// process. It returns the descriptors it keeps open, by path.
+func hold(paths []string, mmap, skipBusy bool) (map[string]int, error) {
+	held := map[string]int{}
 	for _, p := range paths {
 		fd, err := unix.Open(p, unix.O_RDWR|unix.O_CLOEXEC, 0)
 		if errors.Is(err, unix.EBUSY) && skipBusy {
@@ -103,8 +150,9 @@ func hold(paths []string, mmap, skipBusy bool) (int, error) {
 			if err := unix.Close(fd); err != nil {
 				return held, err
 			}
+			fd = -1
 		}
-		held++
+		held[p] = fd
 	}
 	return held, nil
 }
