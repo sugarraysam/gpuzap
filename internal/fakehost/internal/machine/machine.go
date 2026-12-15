@@ -291,8 +291,21 @@ func (s *State) Reset(indices ...int) error {
 		g := &s.GPUs[i]
 		g.Resets++
 		g.Unhealthy = false
+		if path := g.File().Path; s.IsCordoned(path) {
+			s.dropTolerated(path)
+		}
 	}
 	return nil
+}
+
+// dropTolerated takes path from the holder a reset tolerates: it closes the
+// GPU for the reset and cannot reopen it through the cordon (ASSUMPTIONS.md A19).
+func (s *State) dropTolerated(path string) {
+	for i := range s.Processes {
+		if p := &s.Processes[i]; p.Command == nvidia.ResetTolerates {
+			p.Paths = slices.DeleteFunc(p.Paths, func(q string) bool { return q == path })
+		}
+	}
 }
 
 func (s *State) Health(index int) error {

@@ -16,6 +16,7 @@ import (
 type step struct {
 	args    string
 	want    []string
+	wantNot []string
 	wantErr string
 }
 
@@ -40,6 +41,8 @@ func TestScenario(t *testing.T) {
 		{args: "reset 0000:02:00.0", want: []string{"gpu1 reset", "took ", ": lock ", ", reset ", ", health "}},
 		{args: "get gpus", want: []string{"gpu1   Ready,Cordoned"}},
 		{args: "uncordon gpu1", want: []string{"gpu1 uncordoned"}},
+		{args: "get holders gpu1", wantNot: []string{"nvidia-persistenced"}},
+		{args: "get holders gpu3", want: []string{"gpu3   1000   nvidia-persistenced"}},
 		{args: "emulator fault gpu0 --broken", want: []string{"gpu0 faulted"}},
 		{args: "drain gpu0"},
 		{args: "reset gpu0", want: []string{", health ", " (failed)"}, wantErr: "gpu0 unhealthy after reset: emulated fault"},
@@ -86,8 +89,9 @@ func TestDriverContainerScenario(t *testing.T) {
 		{args: "drain gpu3", want: []string{"evicting unit nvidia-dcgm.service", "gpu3 drained"}},
 		{args: "reset gpu3", want: []string{"gpu3 reset"}},
 		{args: "uncordon gpu3", want: []string{"gpu3 uncordoned"}},
-		{args: "emulator hold gpu3 --command nvidia-smi " + driver, want: []string{"pid 1004 holds gpu3"}},
-		{args: "drain gpu3 --evict-pods all", wantErr: "gpu3 held by pid 1004 (nvidia-smi) in pod gpu-operator/nvidia-driver-daemonset-x container nvidia-driver, which shares its container with nvidia-persistenced"},
+		{args: "get holders gpu3", wantNot: []string{"nvidia-persistenced"}},
+		{args: "emulator hold gpu5 --command nvidia-smi " + driver, want: []string{"pid 1004 holds gpu5"}},
+		{args: "drain gpu5 --evict-pods all", wantErr: "gpu5 held by pid 1004 (nvidia-smi) in pod gpu-operator/nvidia-driver-daemonset-x container nvidia-driver, which shares its container with nvidia-persistenced"},
 	})
 }
 
@@ -108,6 +112,9 @@ func run(t *testing.T, steps []step) {
 		}
 		for _, want := range step.want {
 			require.Contains(t, out.String(), want, step.args)
+		}
+		for _, not := range step.wantNot {
+			require.NotContains(t, out.String(), not, step.args)
 		}
 	}
 }
