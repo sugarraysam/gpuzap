@@ -21,6 +21,9 @@ func TestParseCgroup(t *testing.T) {
 		{"/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod1.slice/cri-containerd-" + id + ".scope", "", id},
 		{"/system.slice/docker-" + id + ".scope", "", id},
 		{"/kubepods/burstable/pod1/" + id, "", id},
+		{"/kubepods.slice/kubepods-besteffort.slice/kubepods-besteffort-pod1.slice/crio-" + id + ".scope/container", "", id},
+		{"/system.slice/trainer.service/payload", "trainer.service", ""},
+		{"/system.slice/docker-" + id + ".scope/init.scope/system.slice/app.service", "", id},
 		{"/user.slice/user-1000.slice/session-3.scope", "", ""},
 		{"/", "", ""},
 	}
