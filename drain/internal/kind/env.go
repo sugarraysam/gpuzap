@@ -14,12 +14,14 @@ type Env struct {
 	Pod func(gpu.Pod) Action
 	// Grace is how long a pod's container gets to stop.
 	Grace func(gpu.Pod) time.Duration
+	// UnloadModules lets a drain unload the vendor's UnloadModules.
+	UnloadModules bool
 }
 
 // All are the kinds in the order a drain takes them, so workloads stop
 // before the monitoring daemons.
 func All(env *Env) []Kind {
-	return []Kind{Pods{env}, SystemdUnits{env}}
+	return []Kind{Pods{env}, SystemdUnits{env}, KernelModules{env}}
 }
 
 func PodName(p gpu.Pod) string {

@@ -30,6 +30,7 @@ until it changes status.
 | A18 | The kernel truncates a process name to 15 bytes, so `nvidia-persistenced` shows as `nvidia-persiste`. | tested | [`TASK_COMM_LEN`](https://github.com/torvalds/linux/blob/v6.12/include/linux/sched.h#L306), `gpuzap get holders` on an HGX H200 host |
 | A19 | A reset under a cordon leaves `nvidia-persistenced` without that GPU: it closes the GPU for the reset and cannot open it again. | tested | vendors/nvidia N10 |
 | A20 | The host reports a driver and a kernel version (`emulator init --driver --kernel`, 580.159.03 and 6.12.94 by default), and gpuzap's gates read them as vendors/nvidia does. | docs | vendors/nvidia N14 |
+| A21 | `nvidia_drm` loaded with `modeset=Y` (`emulator module load nvidia_drm modeset=Y`) holds every GPU, and a reset refuses with `In use by another client` while it does, on a driver before 595.44.02. gpuzap may unload it and load it again; it loads only what it unloaded. | docs | vendors/nvidia N9, N14, N15 |
 
 ## Not emulated
 

@@ -21,6 +21,10 @@ type Profile struct {
 	Model  string   `json:"model"`
 	GPUs   int      `json:"gpus"`
 	Roles  []string `json:"roles"`
+	// Driver is the version the fake driver reports; empty for its default.
+	Driver string `json:"driver"`
+	// NvidiaDRM loads a fake nvidia_drm with modeset=1.
+	NvidiaDRM bool `json:"nvidia_drm"`
 	// Runtime is the container runtime of a Kubernetes profile: containerd or crio.
 	Runtime string `json:"runtime"`
 }

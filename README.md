@@ -98,6 +98,23 @@ drain; `--keep-pods` leaves matching pods running, for a drain that does not
 reset. To move pods off a GPU for good, evict them through the API server
 instead.
 
+## Kernel modules
+
+Some holders are not processes. With `nvidia-drm` loaded with `modeset=1`,
+the kernel holds every GPU, and NVIDIA drivers before 595.44.02 refuse a
+reset while it does. `get holders` shows it as `[nvidia_drm]`, and `drain`
+and `reset` refuse, naming it, unless `drain --unload-modules` unloads it.
+The last `uncordon`, once no GPU is cordoned, loads it again with the same
+parameters:
+
+```bash
+gpuzap get host                             # which gates apply to this driver
+gpuzap drain gpu3 --unload-modules && gpuzap reset gpu3 && gpuzap uncordon gpu3
+```
+
+While the module is out it is out for every GPU: a container started then
+whose spec lists `/dev/dri` devices gets none.
+
 ## When a run fails or is interrupted
 
 `drain` and `reset` stop on SIGINT, SIGTERM or SIGHUP, and either leaves the
@@ -122,7 +139,7 @@ Every package outside `internal/` is public API and follows semver once tagged
 
 | Package | What you get |
 |---|---|
-| [`gpu`](gpu) | The interfaces: `Device`, `DeviceLister`, `HolderFinder`, `Cordoner`, `UnitManager`, `ContainerManager`, `Locker`, `DriverReader`, `Inspector`, `Host`. |
+| [`gpu`](gpu) | The interfaces: `Device`, `DeviceLister`, `HolderFinder`, `Cordoner`, `UnitManager`, `ContainerManager`, `ModuleManager`, `Locker`, `DriverReader`, `Inspector`, `Host`. |
 | [`drain`](drain) | Cordon, drain, uncordon and reset on any `gpu.Host`; a `PhaseObserver` times or traces each phase. |
 | [`linux`](linux) | `NewHost`: a `gpu.Host` built from your `Vendor` (a `gpu.DeviceLister` and a `gpu.DriverReader`) and the Linux libraries below. |
 | [`linux/cordon`](linux/cordon) | `gpu.Cordoner`: an eBPF cgroup device program and a pinned map. |
@@ -130,6 +147,7 @@ Every package outside `internal/` is public API and follows semver once tagged
 | [`linux/units`](linux/units) | `gpu.UnitManager`: systemd over D-Bus. |
 | [`linux/containers`](linux/containers) | A `Runtime` interface for the node's Kubernetes container runtime: which pod a holder's container belongs to, and `StopContainer`. Implemented for [containerd](linux/containers/containerd) and [CRI-O](linux/containers/crio) over CRI. |
 | [`linux/lock`](linux/lock) | `gpu.Locker`: an flock on `/run/gpuzap/lock`, so two runs never overlap. |
+| [`linux/modules`](linux/modules) | `gpu.ModuleManager`: unloads a kernel module and loads it again with its parameters, recorded under `/run/gpuzap/modules`. |
 | [`vendors/nvidia`](vendors/nvidia) | `New()` returns a `gpu.Host` that lists GPUs from the driver's procfs files and resets HGX Hopper with `nvidia-smi` ([assumptions](vendors/nvidia/ASSUMPTIONS.md)). |
 | [`vendors/amd`](vendors/amd) | `New()` returns that vendor's `gpu.Host`; device discovery is not written yet. |
 

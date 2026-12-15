@@ -1,0 +1,9 @@
+---
+# The same host on a driver whose nvidia-drm opens each GPU reset-aware, so
+# its hold no longer stops a reset (E17).
+profile:
+  vendor: nvidia
+  gpus: 8
+  driver: "595.44.02"
+  nvidia_drm: true
+  roles: []

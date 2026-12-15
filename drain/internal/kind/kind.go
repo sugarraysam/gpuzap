@@ -17,8 +17,9 @@ type Kind interface {
 	Classify(holder gpu.Holder) (a Action, ok bool)
 	// Drain takes the holders it evicts off the GPUs.
 	Drain(ctx context.Context, holders []Holder, dryRun bool) error
-	// Undrain undoes Drain once the devices are uncordoned.
-	Undrain(ctx context.Context) error
+	// Undrain undoes Drain once the devices are uncordoned; last is true
+	// when no GPU of the host stays cordoned.
+	Undrain(ctx context.Context, last bool) error
 }
 
 // Holder is a GPU holder, its kind and what a drain does with it. Kind is

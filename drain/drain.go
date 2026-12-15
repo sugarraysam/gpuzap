@@ -52,6 +52,10 @@ type Helper struct {
 	LockTimeout time.Duration
 	// Observer, when set, sees each phase of a run start and end.
 	Observer PhaseObserver
+	// UnloadModules lets a drain unload the kernel modules in the vendor's
+	// HolderPolicy.UnloadModules that hold the GPUs; the last undrain loads
+	// them again. While one is out, it is out for every GPU of the host.
+	UnloadModules bool
 }
 
 // ErrPartialResetGroup is the error Reset returns when a device given shares
@@ -274,13 +278,31 @@ func (h Helper) uncordon(ctx context.Context, devices []gpu.Device) error {
 			}
 			h.printf("%s uncordoned\n", info.Name)
 		}
+		last, err := h.noneCordoned(ctx)
+		if err != nil {
+			return err
+		}
 		for _, k := range kind.All(h.env()) {
-			if err := k.Undrain(ctx); err != nil {
+			if err := k.Undrain(ctx, last); err != nil {
 				return err
 			}
 		}
 		return nil
 	})
+}
+
+func (h Helper) noneCordoned(ctx context.Context) (bool, error) {
+	all, err := h.Host.Devices(ctx)
+	if err != nil {
+		return false, err
+	}
+	for _, d := range all {
+		cordoned, err := h.Host.Cordoned(ctx, d.Info().File)
+		if err != nil || cordoned {
+			return false, err
+		}
+	}
+	return true, nil
 }
 
 // Drain cordons the devices, stops the evictable units holding them and waits

@@ -49,6 +49,9 @@ type HolderPolicy struct {
 	StopUnits []string
 	// KeepCommands may hold the GPU through a reset, wherever they run.
 	KeepCommands []string
+	// UnloadModules are kernel modules a drain may unload, when the caller
+	// asks for it, and the last undrain loads again.
+	UnloadModules []string
 }
 
 // HolderFinder finds the holders of the files: processes, and the kernel

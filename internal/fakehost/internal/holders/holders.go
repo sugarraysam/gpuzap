@@ -8,6 +8,8 @@ import (
 
 	"github.com/sugarraysam/gpuzap/gpu"
 	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/machine"
+	"github.com/sugarraysam/gpuzap/internal/gate"
+	"github.com/sugarraysam/gpuzap/internal/nvidiadrm"
 )
 
 type Finder struct {
@@ -24,6 +26,10 @@ func (f Finder) Holders(_ context.Context, files []gpu.DeviceFile) (holders []gp
 					})
 				}
 			}
+		}
+		if s.DRMBlocks() {
+			v, _ := gate.Parse(s.Driver)
+			holders = append(holders, nvidiadrm.Holders(v, files)...)
 		}
 		return nil
 	})

@@ -17,6 +17,8 @@
 #include <linux/string.h>
 #include <linux/uaccess.h>
 
+#include "fake_nvidia.h"
+
 #define NV_MAJOR 195
 #define NV_CTL_MINOR 255
 #define MAX_GPUS 8
@@ -34,12 +36,17 @@ static int gpus = MAX_GPUS;
 module_param(gpus, int, 0444);
 MODULE_PARM_DESC(gpus, "number of GPUs, 1 to 8");
 
+static char *version = "580.159.03";
+module_param(version, charp, 0444);
+MODULE_PARM_DESC(version, "the driver version procfs reports: E16");
+
 struct fake_gpu {
 	int minor;
 	struct pci_dev *pdev;
 	struct page *page;
 	char uuid[48];
 	atomic_t holders;
+	atomic_t kernel_clients;
 	unsigned int resets;
 	bool unhealthy;
 	bool broken;
@@ -238,8 +245,8 @@ static ssize_t reset_write(struct file *file, const char __user *ubuf, size_t n,
 	ssize_t ret = n;
 
 	mutex_lock(&state_lock);
-	/* A reset refuses while the GPU is held, and clears what it can: E5, E6. */
-	if (atomic_read(&g->holders) > 0) {
+	/* A reset refuses while the GPU is held, and clears what it can: E5, E6, E17. */
+	if (atomic_read(&g->holders) > 0 || atomic_read(&g->kernel_clients) > 0) {
 		ret = -EBUSY;
 	} else if (g->fail_reset) {
 		/* Test control: the next reset fails and changes nothing (E15). */
@@ -257,6 +264,46 @@ static const struct proc_ops reset_ops = {
 	.proc_write = reset_write,
 };
 
+/* From 595.44.02 NVKMS opens each GPU reset-aware, uncounted: E17. */
+static bool drm_reset_aware(void)
+{
+	unsigned int major = 0, minor = 0;
+
+	if (sscanf(version, "%u.%u", &major, &minor) < 2)
+		return false;
+	return major > 595 || (major == 595 && minor >= 44);
+}
+
+void fake_nvidia_drm_get(void)
+{
+	int i;
+
+	if (drm_reset_aware())
+		return;
+	for (i = 0; i < gpus; i++)
+		atomic_inc(&gpu_tab[i].kernel_clients);
+}
+EXPORT_SYMBOL_GPL(fake_nvidia_drm_get);
+
+void fake_nvidia_drm_put(void)
+{
+	int i;
+
+	if (drm_reset_aware())
+		return;
+	for (i = 0; i < gpus; i++)
+		atomic_dec(&gpu_tab[i].kernel_clients);
+}
+EXPORT_SYMBOL_GPL(fake_nvidia_drm_put);
+
+/* nv_procfs_read_version's first line: E16. */
+static int version_show(struct seq_file *m, void *v)
+{
+	seq_printf(m, "NVRM version: NVIDIA UNIX Open Kernel Module for fake  %s  Release Build  (gpuzap-e2e)\n", version);
+	seq_puts(m, "GCC version:  none\n");
+	return 0;
+}
+
 static int create_proc(void)
 {
 	struct proc_dir_entry *gpus_dir, *dir;
@@ -268,7 +315,7 @@ static int create_proc(void)
 		return -ENOMEM;
 	gpus_dir = proc_mkdir("gpus", proc_nvidia);
 	proc_fake = proc_mkdir("fake_nvidia", NULL);
-	if (!gpus_dir || !proc_fake)
+	if (!gpus_dir || !proc_fake || !proc_create_single("version", 0444, proc_nvidia, version_show))
 		return -ENOMEM;
 	for (i = 0; i < gpus; i++) {
 		struct fake_gpu *g = &gpu_tab[i];
@@ -401,6 +448,7 @@ static int __init fake_nvidia_init(void)
 	for (i = 0; i < gpus; i++) {
 		gpu_tab[i].minor = i;
 		atomic_set(&gpu_tab[i].holders, 0);
+		atomic_set(&gpu_tab[i].kernel_clients, 0);
 		snprintf(gpu_tab[i].uuid, sizeof(gpu_tab[i].uuid),
 			 "GPU-fa4e%04x-0000-4000-8000-%012x", pci_device, i);
 		gpu_tab[i].page = alloc_page(GFP_KERNEL | __GFP_ZERO);

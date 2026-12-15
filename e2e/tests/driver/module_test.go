@@ -1,0 +1,97 @@
+//go:build e2e
+
+package driver
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/fakenvidia"
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/gpuzap"
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/profile"
+	"github.com/sugarraysam/gpuzap/e2e/internal/lib/system"
+)
+
+const modeset = "/sys/module/nvidia_drm/parameters/modeset"
+
+// loadNvidiaDRM ends each case with nvidia_drm loaded, as the profile set it up.
+func loadNvidiaDRM(t *testing.T) {
+	t.Helper()
+	restore := func() {
+		gpuzap.MustRun(t, "uncordon", "all")
+		if _, err := os.Stat("/sys/module/nvidia_drm"); err == nil {
+			return
+		}
+		out, err := exec.Command("modprobe", "nvidia_drm").CombinedOutput()
+		require.NoError(t, err, string(out))
+	}
+	restore()
+	t.Cleanup(restore)
+}
+
+func TestKernelModule(t *testing.T) {
+	p := profile.Get()
+	require.True(t, p.NvidiaDRM, "profile %s loads no nvidia_drm", p.Name)
+	gate := map[string]string{"580.159.03": "false", "595.44.02": "true"}[p.Driver]
+	require.NotEmpty(t, gate, "no case for driver %q", p.Driver)
+
+	t.Run("get host shows the driver and whether nvidia-drm's hold is reset-aware", func(t *testing.T) {
+		out := gpuzap.MustRun(t, "get", "host")
+		require.Contains(t, out, "nvidia "+p.Driver)
+		_, gates, ok := strings.Cut(out, "GATE")
+		require.True(t, ok, out)
+		found := false
+		for _, row := range gpuzap.Rows(t, "GATE"+gates) {
+			if row["GATE"] == "nvidia-drm's hold is reset-aware" {
+				found = true
+				require.Equal(t, gate, row["APPLIES"])
+			}
+		}
+		require.True(t, found, "no nvidia-drm gate in\n%s", out)
+	})
+
+	if gate == "true" {
+		t.Run("nvidia_drm stays loaded and the reset goes through", func(t *testing.T) {
+			loadNvidiaDRM(t)
+			gpuzap.MustRun(t, "drain", "gpu0")
+			before := fakenvidia.ResetCounts(t)
+			out := gpuzap.MustRun(t, "reset", "gpu0")
+			require.NotContains(t, out, "unloading kernel module")
+			fakenvidia.RequireResetOnly(t, before, 0)
+			require.Equal(t, "Y", system.ReadTrim(t, modeset))
+		})
+		return
+	}
+
+	t.Run("a drain refuses nvidia_drm's hold and names the way out", func(t *testing.T) {
+		loadNvidiaDRM(t)
+		before := fakenvidia.ResetCounts(t)
+		out, err := gpuzap.Run(t, "drain", "gpu0")
+		require.Error(t, err)
+		require.Contains(t, out, "gpu0 held by kernel module nvidia_drm")
+		require.Contains(t, out, "--unload-modules")
+		out, err = gpuzap.Run(t, "reset", "gpu0")
+		require.Error(t, err)
+		require.Contains(t, out, "nvidia_drm")
+		fakenvidia.RequireResetOnly(t, before)
+		require.Contains(t, gpuzap.Status(t, "gpu0"), "Cordoned")
+	})
+
+	t.Run("drain --unload-modules unloads nvidia_drm, and the last uncordon loads it again", func(t *testing.T) {
+		loadNvidiaDRM(t)
+		out := gpuzap.MustRun(t, "drain", "gpu0", "--unload-modules")
+		require.Contains(t, out, "unloading kernel module nvidia_drm")
+		require.NoFileExists(t, modeset, "the drain unloads nvidia_drm")
+		require.FileExists(t, "/run/gpuzap/modules/nvidia_drm")
+		before := fakenvidia.ResetCounts(t)
+		gpuzap.MustRun(t, "reset", "gpu0")
+		fakenvidia.RequireResetOnly(t, before, 0)
+		gpuzap.MustRun(t, "uncordon", "gpu0")
+		require.Equal(t, "Y", system.ReadTrim(t, modeset), "nvidia_drm is back with modeset on")
+		require.NoFileExists(t, "/run/gpuzap/modules/nvidia_drm")
+	})
+}

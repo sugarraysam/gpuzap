@@ -44,6 +44,7 @@
       - device={{ fake_nvidia_model.pci_device }}
       - name="{{ fake_nvidia_model.name }}"
       - gpus={{ profile.gpus }}
+      - version={{ profile.driver | default(fake_nvidia_driver) }}
   when: not fake_nvidia_loaded.stat.exists
   changed_when: true
 
@@ -56,3 +57,42 @@
     src: nvidia-smi
     dest: /usr/bin/nvidia-smi
     mode: "0755"
+
+- name: Make the directory modprobe looks in for modules built outside the kernel
+  ansible.builtin.file:
+    path: /lib/modules/{{ ansible_kernel }}/extra
+    state: directory
+    mode: "0755"
+  when: profile.nvidia_drm | default(false)
+
+- name: Install the modules where modprobe finds them, as gpuzap loads nvidia_drm again with it
+  ansible.builtin.copy:
+    src: /usr/src/fake_nvidia/{{ item }}.ko
+    dest: /lib/modules/{{ ansible_kernel }}/extra/{{ item }}.ko
+    remote_src: true
+    mode: "0644"
+  loop: [fake_nvidia, nvidia_drm]
+  register: fake_nvidia_installed
+  when: profile.nvidia_drm | default(false)
+
+- name: Index the modules
+  ansible.builtin.command: depmod -a {{ ansible_kernel }}
+  when: fake_nvidia_installed.changed
+  changed_when: true
+
+- name: Turn on nvidia_drm's modesetting, as a desktop or a DRM client needs it
+  ansible.builtin.copy:
+    content: "options nvidia_drm modeset=1\n"
+    dest: /etc/modprobe.d/gpuzap-e2e-nvidia-drm.conf
+    mode: "0644"
+  when: profile.nvidia_drm | default(false)
+
+- name: Check whether nvidia_drm is loaded
+  ansible.builtin.stat:
+    path: /sys/module/nvidia_drm
+  register: fake_nvidia_drm_loaded
+
+- name: Load nvidia_drm
+  ansible.builtin.command: modprobe nvidia_drm
+  when: profile.nvidia_drm | default(false) and not fake_nvidia_drm_loaded.stat.exists
+  changed_when: true

@@ -58,4 +58,4 @@ func (p Pods) Drain(ctx context.Context, holders []Holder, dryRun bool) error {
 	return errors.Join(errs...)
 }
 
-func (Pods) Undrain(context.Context) error { return nil }
+func (Pods) Undrain(context.Context, bool) error { return nil }
