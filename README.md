@@ -1,6 +1,7 @@
 # gpuzap
 
 [![ci](https://github.com/sugarraysam/gpuzap/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/sugarraysam/gpuzap/actions/workflows/ci.yml?query=branch%3Amain)
+[![coverage](https://img.shields.io/endpoint?url=https%3A%2F%2Fsugarraysam.github.io%2Fgpuzap%2Fcoverage.json)](https://sugarraysam.github.io/gpuzap/)
 [![Go Reference](https://pkg.go.dev/badge/github.com/sugarraysam/gpuzap.svg)](https://pkg.go.dev/github.com/sugarraysam/gpuzap)
 
 Cordon, drain and reset GPUs on a Linux host, the way `kubectl` cordons and
@@ -147,7 +148,9 @@ Each level fakes less than the one before it:
 
 `make cover` runs all three with Go's coverage on and prints, per package, the
 share of statements each level reaches and all of them together; it writes
-`bin/cover/cover.html`. CI posts the same table in each run's summary.
+`bin/cover/cover.html`. CI posts the same table in each run's summary, and on
+`main` publishes the report to [GitHub Pages](https://sugarraysam.github.io/gpuzap/)
+with the total behind the coverage badge.
 
 ## License
 

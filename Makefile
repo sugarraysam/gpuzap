@@ -119,7 +119,7 @@ cover-e2e: ## The e2e scenarios' coverage, gpuzap built with -cover, into COVER_
 	for f in $(COVER_DIR)/e2e/*.tgz; do mkdir -p "$${f%.tgz}" && tar -xzf "$$f" -C "$${f%.tgz}" && rm "$$f"; done
 
 .PHONY: cover-report
-cover-report: ## Print COVER_DIR's coverage per package, per tier, as Markdown; write cover.out and cover.html
+cover-report: ## Print COVER_DIR's coverage per package, per tier, as Markdown; write cover.out, cover.html and coverage.json
 	sh hack/cover-report.sh $(COVER_DIR)
 
 # Apple clang has no BPF target, so go generate runs in a pinned Go image with

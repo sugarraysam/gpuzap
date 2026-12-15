@@ -169,6 +169,28 @@ jobs:
             bin/cover/cover.out
             bin/cover/cover.html
           retention-days: 30
+      - if: github.event_name == 'push'
+        run: mkdir -p bin/site && cp bin/cover/cover.html bin/site/index.html && cp bin/cover/coverage.json bin/site/
+      - if: github.event_name == 'push'
+        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: bin/site
+
+  pages:
+    name: publish coverage
+    if: github.event_name == 'push'
+    needs: [cover]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
 
   snapshot:
     name: make snapshot
