@@ -5,11 +5,22 @@
   gather_facts: false
   vars:
     run: "{{ lookup('env', 'E2E_RUN') }}"
+    cover: "{{ lookup('env', 'E2E_COVER') }}"
+    coverdir: /var/tmp/gpuzap-cover
   tasks:
+    - name: Empty the directory a gpuzap built with -cover writes to
+      ansible.builtin.file:
+        path: "{{ coverdir }}"
+        state: "{{ item }}"
+      loop: [absent, directory]
+      changed_when: false
+
     - name: Run the Go tests matching {{ run }}
       ansible.builtin.shell: >-
         /usr/local/libexec/gpuzap-e2e/e2e-linux-*.test
         -test.v -test.count=1 -test.timeout=20m -test.run '{{ run }}' 2>&1
+      environment:
+        GOCOVERDIR: "{{ coverdir }}"
       register: tests
       changed_when: false
       failed_when: false
@@ -17,6 +28,19 @@
     - name: Show their output
       ansible.builtin.debug:
         var: tests.stdout_lines
+
+    - name: Fetch what gpuzap covered
+      when: cover | length > 0
+      block:
+        - name: Pack the coverage
+          ansible.builtin.command: tar -czf /var/tmp/gpuzap-cover.tgz -C {{ coverdir }} .
+          changed_when: false
+
+        - name: Fetch it to {{ cover }}
+          ansible.builtin.fetch:
+            src: /var/tmp/gpuzap-cover.tgz
+            dest: "{{ cover }}/{{ lookup('env', 'MOLECULE_SCENARIO_NAME') }}-{{ inventory_hostname }}.tgz"
+            flat: true
 
     - name: Fail unless they ran and passed
       ansible.builtin.assert:

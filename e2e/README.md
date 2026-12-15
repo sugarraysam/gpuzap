@@ -11,6 +11,7 @@ make e2e                              # every scenario, E2E_JOBS (2) at a time
 make e2e E2E_SCENARIOS=no-gpu         # one
 E2E_ARCH=amd64 make e2e               # the other architecture, emulated (slow)
 make e2e-scenarios                    # list them
+make cover-e2e                        # with gpuzap built with -cover, its coverage into bin/cover/e2e
 ```
 
 It needs `qemu` and [`uv`](https://docs.astral.sh/uv/). Guests run under HVF on

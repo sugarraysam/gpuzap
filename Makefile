@@ -72,10 +72,13 @@ e2e-scenarios: ## Print the e2e scenarios, one per e2e/molecule/<scenario>/molec
 	@echo $(E2E_SCENARIOS)
 
 .PHONY: e2e-build
-e2e-build: build-linux ## Cross-build the e2e test binaries into dist/
+e2e-build: build-linux ## Cross-build the e2e test binaries into dist/ (with E2E_COVER set, gpuzap is built with -cover)
 	for arch in amd64 arm64; do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) test -c -tags e2e -o dist/e2e-linux-$$arch.test ./e2e/tests || exit 1; \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -trimpath -o dist/gpu-hold-linux-$$arch ./e2e/internal/gpuhold || exit 1; \
+		if [ -n "$(E2E_COVER)" ]; then \
+			CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -cover -coverpkg=$(COVER_PKGS) -trimpath -ldflags '$(LDFLAGS)' -o dist/gpuzap-linux-$$arch ./cmd/gpuzap || exit 1; \
+		fi; \
 	done
 
 # One molecule process per scenario: its --workers needs a galaxy.yml.
@@ -85,6 +88,39 @@ e2e: e2e-build ## Run the e2e scenarios in QEMU VMs, E2E_JOBS at once (E2E_SCENA
 
 e2e-%:
 	cd e2e && uv run --locked molecule -c molecule/base.yml test -s $*
+
+COVER_DIR ?= bin/cover
+# gpuzap's own packages, without the emulator, the e2e tooling and hack/.
+COVER_PKGS := $(shell $(GO) list ./... | grep -v -E '/(e2e|hack|internal/fakehost|vendors/internal/skeleton)(/|$$)' | paste -sd, -)
+
+.PHONY: cover
+cover: ## Measure what unit, kernel and e2e tests cover, alone and together, into COVER_DIR (KERNELS, E2E_SCENARIOS)
+	rm -rf $(COVER_DIR)
+	$(MAKE) cover-unit cover-kernel cover-e2e
+	sh hack/cover-report.sh $(COVER_DIR)
+
+.PHONY: cover-unit
+cover-unit: ## Unit tests' coverage, with and without the emulator tag, into COVER_DIR/{unit,emulator} (in $(BPF_IMAGE) off Linux)
+ifeq ($(HOST_GOOS),linux)
+	sh hack/cover-unit.sh $(COVER_DIR) '$(COVER_PKGS)'
+else
+	docker run --rm --user "$$(id -u):$$(id -g)" -e HOME=/tmp -e GOCACHE=/tmp/go-build -e GOFLAGS=-buildvcs=false \
+		-e GOMODCACHE=/go/pkg/mod -v "$$($(GO) env GOMODCACHE):/go/pkg/mod" \
+		-v "$(CURDIR):/src" -w /src $(BPF_IMAGE) sh hack/cover-unit.sh $(COVER_DIR) '$(COVER_PKGS)'
+endif
+
+.PHONY: cover-kernel
+cover-kernel: ## The linux/ root tests' coverage in the test-kernel VMs into COVER_DIR/kernel (KERNELS)
+	for k in $(KERNELS); do COVER_DIR=$(abspath $(COVER_DIR))/kernel COVER_PKGS='$(COVER_PKGS)' sh hack/test-vm.sh $$k ./linux/... || exit 1; done
+
+.PHONY: cover-e2e
+cover-e2e: ## The e2e scenarios' coverage, gpuzap built with -cover, into COVER_DIR/e2e (E2E_SCENARIOS)
+	$(MAKE) e2e E2E_COVER=$(abspath $(COVER_DIR))/e2e
+	for f in $(COVER_DIR)/e2e/*.tgz; do mkdir -p "$${f%.tgz}" && tar -xzf "$$f" -C "$${f%.tgz}" && rm "$$f"; done
+
+.PHONY: cover-report
+cover-report: ## Print COVER_DIR's coverage per package, per tier, as Markdown; write cover.out and cover.html
+	sh hack/cover-report.sh $(COVER_DIR)
 
 # Apple clang has no BPF target, so go generate runs in a pinned Go image with
 # clang on every platform; CI checks the committed objects match.
