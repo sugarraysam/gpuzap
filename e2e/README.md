@@ -38,6 +38,7 @@ what is checked. CI builds its matrix from the `molecule/*/molecule.yml` files.
 | `hgx-h200-discover` | `hgx-h200` | The same for H200, from one more profile and no new code. |
 | `hgx-h100-drain-units` | `hgx-h100` | Drain stops DCGM and keeps persistenced and Fabric Manager; uncordon starts only what drain stopped; a foreign service, a mapping alone or a bare process blocks a drain, stops nothing and blocks only its GPU. |
 | `hgx-h100-cordon` | `hgx-h100` | A cordon refuses new opens of that GPU alone, by any process or service, and leaves its holders be; uncordon reopens it and unpins the program; a drain killed mid-run leaves its cordon only until the lease lapses. |
+| `hgx-h100-reset` | `hgx-h100` | Reset refuses a GPU that is not cordoned or that DCGM still holds, resets the drained GPU alone with persistenced holding it, clears a fault a reset fixes, and leaves a GPU that stays broken NotReady and cordoned. |
 
 The playbooks every scenario shares:
 
