@@ -6,9 +6,10 @@ cordons and drains nodes. See [README.md](README.md) for the layout.
 ## Commands
 
 `make help` lists every target. CI runs `make ci`, `make check-generate`,
-`make test-root`, `make test-kernel` on each supported kernel, and `make e2e`
-per scenario. The `ci ok` job passes only when every other job did; it is the
-one check to require.
+`make test-root`, the test-kernel tests on each supported kernel and the e2e
+tests per scenario, both built with `-cover`, then merges what every tier
+covered into the run's summary (`make cover`). The `ci ok` job passes only
+when every other job did; it is the one check to require.
 Once a `v*` tag exists, `api ok` (`make apidiff`) fails a PR that breaks the
 public API, unless the PR carries the `breaking-change` label.
 
@@ -24,6 +25,8 @@ make test-kernel       # linux/ tests as root in QEMU on 6.6 … stable (HVF on 
 make test-kernel KERNELS=6.6
 make e2e               # Molecule scenarios in Ubuntu QEMU VMs (needs qemu, uv)
 make e2e E2E_SCENARIOS=no-gpu
+make cover             # unit + kernel + e2e coverage per package, alone and merged, into bin/cover
+make cover KERNELS=6.6 E2E_SCENARIOS="hgx-h100-reset hgx-h200-reset"
 make generate          # rebuild the eBPF objects after editing a *.bpf.c
 ```
 

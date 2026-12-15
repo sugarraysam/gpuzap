@@ -5,6 +5,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"fmt"
 	"os"
 	"os/exec"
@@ -46,14 +47,50 @@ func run() error {
 	if err != nil || len(tests) == 0 {
 		return fmt.Errorf("no tests in /tests: %w", err)
 	}
+	args := []string{"-test.v", "-test.count=1"}
+	env := []string{"PATH=/", "TMPDIR=/tmp", "HOME=/tmp"}
+	cover := exists("/tests/cover")
+	if cover {
+		if err := os.MkdirAll("/tmp/cover", 0o750); err != nil {
+			return err
+		}
+		// The env reaches the children a test starts from its own binary.
+		args = append(args, "-test.gocoverdir=/tmp/cover")
+		env = append(env, "GOCOVERDIR=/tmp/cover")
+	}
 	for _, t := range tests {
-		cmd := exec.Command(t, "-test.v", "-test.count=1")
+		cmd := exec.Command(t, args...)
 		cmd.Dir = "/tmp"
-		cmd.Env = []string{"PATH=/", "TMPDIR=/tmp", "HOME=/tmp"}
+		cmd.Env = env
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		if err := cmd.Run(); err != nil {
 			return fmt.Errorf("%s: %w", filepath.Base(t), err)
 		}
 	}
+	if cover {
+		return printCoverage("/tmp/cover")
+	}
 	return nil
+}
+
+// printCoverage writes each coverage file to the console, the VM's only way
+// out, for hack/test-vm.sh to decode.
+func printCoverage(dir string) error {
+	files, err := os.ReadDir(dir)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(filepath.Join(dir, f.Name()))
+		if err != nil {
+			return err
+		}
+		fmt.Println("gpuzap-vm: COVER", f.Name(), base64.StdEncoding.EncodeToString(data))
+	}
+	return nil
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
 }

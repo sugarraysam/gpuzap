@@ -62,7 +62,7 @@ jobs:
       - run: make test-root
 
   test-kernel:
-    name: make test-kernel (linux ${{ matrix.kernel }})
+    name: make cover-kernel (linux ${{ matrix.kernel }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     strategy:
@@ -84,7 +84,13 @@ jobs:
           packages: qemu-system-x86 cpio
       - name: Open /dev/kvm
         run: sudo chmod 0666 /dev/kvm
-      - run: make test-kernel KERNELS=${{ matrix.kernel }}
+      - run: make cover-kernel KERNELS=${{ matrix.kernel }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cover-kernel-${{ matrix.kernel }}
+          path: bin/cover
+          if-no-files-found: error
+          retention-days: 7
 
   e2e-scenarios:
     name: list e2e scenarios
@@ -100,7 +106,7 @@ jobs:
         run: echo "scenarios=$(make -s e2e-scenarios | jq -Rcn '[inputs | split(" ")[] | select(. != "")]')" >> "$GITHUB_OUTPUT"
 
   e2e:
-    name: make e2e (${{ matrix.scenario }})
+    name: make cover-e2e (${{ matrix.scenario }})
     needs: e2e-scenarios
     runs-on: ubuntu-24.04
     timeout-minutes: 40
@@ -126,7 +132,43 @@ jobs:
           packages: qemu-system-x86 qemu-utils
       - name: Open /dev/kvm
         run: sudo chmod 0666 /dev/kvm
-      - run: make e2e E2E_SCENARIOS=${{ matrix.scenario }}
+      - run: make cover-e2e E2E_SCENARIOS=${{ matrix.scenario }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: cover-e2e-${{ matrix.scenario }}
+          path: bin/cover
+          if-no-files-found: error
+          retention-days: 7
+
+  cover:
+    name: make cover
+    needs: [test-kernel, e2e]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            tools/go.sum
+      - run: make cover-unit
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: cover-*
+          path: bin/cover
+          merge-multiple: true
+      - run: make -s cover-report >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage
+          path: |
+            bin/cover/cover.out
+            bin/cover/cover.html
+          retention-days: 30
 
   snapshot:
     name: make snapshot
@@ -148,7 +190,7 @@ jobs:
   ok:
     name: ci ok
     if: always()
-    needs: [ci, generate, test-root, test-kernel, e2e-scenarios, e2e, snapshot]
+    needs: [ci, generate, test-root, test-kernel, e2e-scenarios, e2e, cover, snapshot]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

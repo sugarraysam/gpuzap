@@ -145,6 +145,10 @@ Each level fakes less than the one before it:
 | `make test-kernel` | the `linux/` packages as root, in QEMU on each kernel from 6.6 | no GPU at all: `/dev/zero` and `/dev/full` stand in |
 | `make e2e` | the release binary as root in Ubuntu QEMU VMs, through `vendors/` and `linux/` | at most the GPU driver, per kind of host ([e2e](e2e)) |
 
+`make cover` runs all three with Go's coverage on and prints, per package, the
+share of statements each level reaches and all of them together; it writes
+`bin/cover/cover.html`. CI posts the same table in each run's summary.
+
 ## License
 
 Apache-2.0, see [LICENSE](LICENSE). The BPF C sources (`*.bpf.c`) are dual MIT/GPL-2.0, because
