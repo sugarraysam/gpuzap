@@ -28,6 +28,14 @@ Every scenario runs on Ubuntu 24.04 (Linux 6.8) and Ubuntu 26.04 (Linux 7.0).
 | **Holder** | `internal/gpuhold` | `gpu-hold`: holds GPUs open or mapped. Installed under a daemon's name, it acts as that daemon, so the kernel's comm matches the real one. |
 | **Platforms** | `molecule/base.yml` | The Ubuntu releases every scenario runs on, and the playbooks they share. |
 
+| Profile | The host |
+|---|---|
+| `no-gpu` | No GPU driver loaded |
+| `hgx-h100` | Eight H100 SXM5 under the NVIDIA driver, with persistenced, Fabric Manager and DCGM as host units |
+| `hgx-h200` | The same with eight H200 |
+| `hgx-h100-k8s` | `hgx-h100` as a Kubernetes node: k3s on CRI-O with the systemd cgroup driver, and a device plugin offering `nvidia.com/gpu` |
+| `hgx-h100-k8s-operator` | `hgx-h100-k8s` run by the GPU Operator: its device plugin and DCGM exporter, a standalone DCGM and a monitoring agent each hold every GPU |
+
 Scenarios are named `<profile>-<behaviour>`, so the name says both the host and
 what is checked. CI builds its matrix from the `molecule/*/molecule.yml` files.
 
@@ -39,6 +47,8 @@ what is checked. CI builds its matrix from the `molecule/*/molecule.yml` files.
 | `hgx-h100-drain-units` | `hgx-h100` | Drain stops DCGM and keeps persistenced and Fabric Manager; uncordon starts only what drain stopped; a foreign service, a mapping alone or a bare process blocks a drain, stops nothing and blocks only its GPU. |
 | `hgx-h100-cordon` | `hgx-h100` | A cordon refuses new opens of that GPU alone, by any process or service, and leaves its holders be; uncordon reopens it and unpins the program; a drain killed mid-run leaves its cordon only until the lease lapses. |
 | `hgx-h100-reset` | `hgx-h100` | Reset refuses a GPU that is not cordoned or that DCGM still holds, resets the drained GPU alone with persistenced holding it, clears a fault a reset fixes, and leaves a GPU that stays broken NotReady and cordoned. |
+| `hgx-h100-k8s-drain-pods` | `hgx-h100-k8s` | A pod given a GPU by the device plugin refuses a drain unless `--evict-pods` selects it; an evicted container restarts in place, backs off on `EBUSY` while its GPU is cordoned and gets the same GPU back after uncordon; pods on other GPUs are untouched; a pod kept with `--keep-pods` makes the reset refuse. |
+| `hgx-h100-k8s-operator-drain` | `hgx-h100-k8s-operator` | Each operator pod blocks a drain, which names them all and stops none, unless `--evict-pods` selects every one; then they restart in place on the other GPUs and the GPU resets. |
 
 The playbooks every scenario shares:
 

@@ -1,0 +1,5 @@
+---
+ansible:
+  env:
+    E2E_PROFILE: hgx-h100-k8s-operator
+    E2E_RUN: ^TestOperatorLayout$$
