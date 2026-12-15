@@ -5,6 +5,16 @@
   vars_files:
     - profiles/{{ lookup('env', 'E2E_PROFILE') }}.yml
   tasks:
+    - name: Take the GPU model the scenario names
+      ansible.builtin.set_fact:
+        profile: "{{ profile | combine({'name': lookup('env', 'E2E_PROFILE'), 'model': lookup('env', 'E2E_MODEL')}) }}"
+
+    - name: Require a model on a host with GPUs
+      ansible.builtin.assert:
+        that: profile.vendor == 'none' or profile.model | length > 0
+        fail_msg: "profile {{ profile.name }} has GPUs: set E2E_MODEL in the scenario"
+        quiet: true
+
     - name: Wait for cloud-init
       ansible.builtin.command: cloud-init status --wait
       register: cloud_init
@@ -19,7 +29,7 @@
 
     - name: Record the profile for the tests
       ansible.builtin.copy:
-        content: "{{ profile | combine({'name': lookup('env', 'E2E_PROFILE')}) | to_nice_json }}\n"
+        content: "{{ profile | to_nice_json }}\n"
         dest: /etc/gpuzap-e2e/profile.json
         mode: "0644"
 

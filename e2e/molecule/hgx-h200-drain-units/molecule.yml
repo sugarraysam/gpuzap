@@ -1,0 +1,6 @@
+---
+ansible:
+  env:
+    E2E_PROFILE: hgx
+    E2E_MODEL: h200-sxm-141gb
+    E2E_RUN: ^(TestHostDaemons|TestBlockingHolders)$$
