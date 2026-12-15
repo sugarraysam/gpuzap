@@ -1,0 +1,8 @@
+---
+# hgx as a Kubernetes node: a container runtime, a kubelet with the systemd
+# cgroup driver, and a device plugin offering nvidia.com/gpu.
+profile:
+  vendor: nvidia
+  gpus: 8
+  memory_mb: 4096
+  roles: [nvidia_host_daemons, kubernetes, gpu_device_plugin]

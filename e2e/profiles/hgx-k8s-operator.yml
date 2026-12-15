@@ -1,9 +1,8 @@
 ---
-# hgx-h100-k8s run by the GPU Operator: its device plugin and DCGM exporter,
+# hgx-k8s run by the GPU Operator: its device plugin and DCGM exporter,
 # a standalone DCGM and a monitoring agent each hold every GPU.
 profile:
   vendor: nvidia
-  model: h100-sxm5-80gb
   gpus: 8
   memory_mb: 4096
   roles: [nvidia_host_daemons, kubernetes, gpu_device_plugin, nvidia_gpu_operator_layout]
