@@ -15,6 +15,9 @@ row here. **Status** as in [fakehost's table](../internal/fakehost/ASSUMPTIONS.m
 | E5 | A reset refuses while any process other than `nvidia-persistenced` has the GPU open or mapped. | docs | vendors/nvidia N4, fakehost A2 |
 | E6 | A reset clears a fault that a reset fixes; a GPU that stays broken keeps failing `nvidia-smi --query-gpu=uuid` after it. | unverified | vendors/nvidia N6 |
 | E7 | arm64 runs the module only with ACPI off: with ACPI, the kernel reads a PCI root bus's `sysdata` as a `pci_config_window`, which a software bus has none of. x86 reads it as a `pci_sysdata`, as VMD gives it. | docs | arm64 `acpi_pci_bus_find_domain_nr` [in 6.6](https://github.com/torvalds/linux/blob/v6.6/arch/arm64/kernel/pci.c#L72-L79) and [in 7.0](https://github.com/torvalds/linux/blob/v7.0/drivers/pci/pci-acpi.c#L1556-L1563), [x86 `pci_sysdata`](https://github.com/torvalds/linux/blob/v6.6/arch/x86/include/asm/pci.h#L15-L30), [VMD's root bus](https://github.com/torvalds/linux/blob/v6.6/drivers/pci/controller/vmd.c#L911) |
+| E8 | NVIDIA's host units: `nvidia-persistenced` is `Type=forking` with no `Restart=` (an HGX host's drop-in runs it with `--user root --persistence-mode --verbose`); `nvidia-fabricmanager` is `Type=forking` with a `PIDFile=`, started by a script; `nvidia-dcgm` runs `nv-hostengine -n` with `Restart=on-abort` and is aliased `dcgm.service`. | tested | [persistenced's unit](https://github.com/NVIDIA/nvidia-persistenced/blob/7f37246c503fb460f7b8f90b2c7e9c73a4d0e88d/init/systemd/nvidia-persistenced.service.template#L31-L34), [DCGM's unit](https://github.com/NVIDIA/DCGM/blob/6ef20c75d2ef92f627d8c0bfec5cbf4adf3435bf/config-files/systemd/nvidia-dcgm.service.in#L16-L36); all three on an HGX H100 host, driver 580 |
+| E9 | `nvidia-persistenced` and `nv-hostengine` hold every GPU open; Fabric Manager holds none (only NVSwitch and NVLink devices). | tested | an HGX H100 host's holders, driver 580 |
+| E10 | `nvidia-persistenced` and DCGM skip a GPU whose open fails (a cordoned one) and keep the rest; a DCGM started while a GPU is cordoned never opens it. | unverified | |
 
 The fake driver is `roles/fake_nvidia`: a kernel module that puts PCI functions
 with NVIDIA's ids on a software root bus and makes `/dev/nvidiaN` and the
@@ -23,3 +26,7 @@ calls gpuzap makes (vendors/nvidia N4, N6); its messages are made up, and gpuzap
 reads only its exit status and the UUID. The module's test controls live in
 `/proc/fake_nvidia/<minor>/`: `reset`, `resets` and `health` (`ok`,
 `unhealthy`, or `broken`, which a reset does not clear).
+
+`roles/nvidia_host_daemons` installs units shaped like E8 that run `gpu-hold`
+(`e2e/internal/gpuhold`) under each daemon's name, so the kernel's comm is
+theirs: `nvidia-persiste` (15 bytes), `nv-hostengine`, `nv-fabricmanager`.

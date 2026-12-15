@@ -1,0 +1,16 @@
+# Shaped like NVIDIA's unit: e2e/ASSUMPTIONS.md E8.
+[Unit]
+Description=NVIDIA DCGM service
+After=nvidia-gpu-reset.target
+Wants=nvidia-gpu-reset.target
+
+[Service]
+User=root
+PrivateTmp=false
+Environment="DCGM_HOME_DIR=/var/log/nvidia-dcgm"
+ExecStart=/usr/bin/nv-hostengine -n --service-account nvidia-dcgm
+Restart=on-abort
+
+[Install]
+Alias=dcgm.service
+WantedBy=multi-user.target

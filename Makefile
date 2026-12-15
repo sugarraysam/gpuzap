@@ -75,6 +75,7 @@ e2e-scenarios: ## Print the e2e scenarios, one per e2e/molecule/<scenario>/molec
 e2e-build: build-linux ## Cross-build the e2e test binaries into dist/
 	for arch in amd64 arm64; do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) test -c -tags e2e -o dist/e2e-linux-$$arch.test ./e2e/tests || exit 1; \
+		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -trimpath -o dist/gpu-hold-linux-$$arch ./e2e/internal/gpuhold || exit 1; \
 	done
 
 # One molecule process per scenario: its --workers needs a galaxy.yml.

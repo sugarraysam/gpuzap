@@ -25,6 +25,7 @@ Every scenario runs on Ubuntu 24.04 (Linux 6.8) and Ubuntu 26.04 (Linux 7.0).
 | **Vendor** | `roles/fake_<vendor>/` | Only that vendor's driver, faked: what gpuzap reads and calls, nothing more. A profile with `vendor: none` loads no driver. |
 | **Scenario** | `molecule/<scenario>/molecule.yml` | A profile (`E2E_PROFILE`) and the Go tests run against it (`E2E_RUN`, a `-test.run` regexp). One scenario is one CI job. |
 | **Tests** | `tests/*_test.go` | Table-driven Go tests, built with `-tags e2e` by `make e2e-build` and run in the VM by `verify.yml`. |
+| **Holder** | `internal/gpuhold` | `gpu-hold`: holds GPUs open or mapped. Installed under a daemon's name, it acts as that daemon, so the kernel's comm matches the real one. |
 | **Platforms** | `molecule/base.yml` | The Ubuntu releases every scenario runs on, and the playbooks they share. |
 
 Scenarios are named `<profile>-<behaviour>`, so the name says both the host and
@@ -35,6 +36,7 @@ what is checked. CI builds its matrix from the `molecule/*/molecule.yml` files.
 | `no-gpu` | `no-gpu` | Every command fails with a clear error and leaves no state behind when no GPU driver is loaded. |
 | `hgx-h100-discover` | `hgx-h100` | gpuzap finds the eight H100s, their model, PCI functions, reset groups and device files. |
 | `hgx-h200-discover` | `hgx-h200` | The same for H200, from one more profile and no new code. |
+| `hgx-h100-drain-units` | `hgx-h100` | Drain stops DCGM and keeps persistenced and Fabric Manager; uncordon starts only what drain stopped; a foreign service, a mapping alone or a bare process blocks a drain, stops nothing and blocks only its GPU. |
 
 The playbooks every scenario shares:
 

@@ -56,7 +56,7 @@ linters:
   exclusions:
     presets: [common-false-positives, std-error-handling]
     rules:
-      - path: _test\.go
+      - path: (_test\.go$|^e2e/)
         linters: [gosec]
 
 formatters:
