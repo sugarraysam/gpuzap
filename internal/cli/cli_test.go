@@ -45,9 +45,9 @@ func TestScenario(t *testing.T) {
 		{args: "drain gpu1", want: []string{"gpu1 cordoned", "gpu1 drained"}},
 		{args: "reset 0000:02:00.0", want: []string{"gpu1 reset", "took ", ": lock ", ", reset ", ", health "}},
 		{args: "get gpus", want: []string{"gpu1   Ready,Cordoned"}},
-		{args: "uncordon gpu1", want: []string{"gpu1 uncordoned"}},
 		{args: "get holders gpu1", wantNot: []string{"nvidia-persistenced"}},
-		{args: "get holders gpu3", want: []string{"gpu3   1000   nvidia-persistenced"}},
+		{args: "uncordon gpu1", want: []string{"gpu1 uncordoned", "asking nvidia-persistenced.service to open gpu1 again"}},
+		{args: "get holders gpu1", want: []string{"gpu1   1000   nvidia-persistenced"}},
 		{args: "emulator fault gpu0 --broken", want: []string{"gpu0 faulted"}},
 		{args: "drain gpu0"},
 		{args: "reset gpu0", want: []string{", health ", " (failed)"}, wantErr: "gpu0 unhealthy after reset: emulated fault"},
@@ -95,8 +95,9 @@ func TestDriverContainerScenario(t *testing.T) {
 		{args: "get holders gpu3", want: []string{"gpu-operator/nvidia-driver-daemonset-x/nvidia-driver   keep"}},
 		{args: "drain gpu3", want: []string{"evicting unit nvidia-dcgm.service", "gpu3 drained"}},
 		{args: "reset gpu3", want: []string{"gpu3 reset"}},
-		{args: "uncordon gpu3", want: []string{"gpu3 uncordoned"}},
 		{args: "get holders gpu3", wantNot: []string{"nvidia-persistenced"}},
+		{args: "uncordon gpu3", want: []string{"gpu3 uncordoned", "asking nvidia-persistenced.service, nvidia-persistenced to open gpu3 again"}},
+		{args: "get holders gpu3", want: []string{"gpu-operator/nvidia-driver-daemonset-x/nvidia-driver   keep"}},
 		{args: "emulator hold gpu5 --command nvidia-smi " + driver, want: []string{"pid 1004 holds gpu5"}},
 		{args: "drain gpu5 --evict-pods all", wantErr: "gpu5 held by pid 1004 (nvidia-smi) in pod gpu-operator/nvidia-driver-daemonset-x container nvidia-driver, which shares its container with nvidia-persistenced"},
 	})
@@ -126,6 +127,28 @@ func TestKernelModuleScenario(t *testing.T) {
 		{args: "emulator module load nvidia_drm modeset=N", want: []string{"nvidia_drm loaded"}},
 		{args: "drain gpu1", want: []string{"gpu1 drained"}},
 		{args: "reset gpu1", want: []string{"gpu1 reset"}},
+	})
+}
+
+func TestUncordonScenario(t *testing.T) {
+	run(t, []step{
+		{args: "emulator init --gpus 4", want: []string{"emulating 4 x h100"}},
+		{args: "emulator hold gpu0 gpu1 --pod ml/trainer-0/trainer --skips-cordoned", want: []string{"pid 1002 holds gpu0, gpu1"}},
+		{args: "drain gpu1 gpu2 --evict-pods all", want: []string{"evicting pod ml/trainer-0 container trainer", "evicting unit nvidia-dcgm.service"}},
+		{args: "uncordon gpu1", want: []string{"gpu1 uncordoned"}, wantNot: []string{"restarting"}},
+		{args: "get holders gpu1", wantNot: []string{"trainer", "nv-hostengine"}},
+		{args: "uncordon gpu2", want: []string{"gpu2 uncordoned", "restarting pod ml/trainer-0 container trainer so it opens every GPU"}},
+		{args: "get holders gpu1", want: []string{"ml/trainer-0/trainer", "nv-hostengine"}},
+		{args: "get holders gpu2", want: []string{"nv-hostengine"}},
+		{args: "uncordon all", wantNot: []string{"restarting"}},
+		{args: "cordon gpu2", want: []string{"gpu2 cordoned"}},
+		{args: "emulator stop nvidia-persistenced.service", want: []string{"stopped"}},
+		{args: "emulator start nvidia-persistenced.service", want: []string{"started"}},
+		{args: "get holders gpu3", want: []string{"nvidia-persistenced"}},
+		{args: "get holders gpu2", wantNot: []string{"nvidia-persistenced"}},
+		{args: "uncordon gpu2", want: []string{"gpu2 uncordoned", "asking nvidia-persistenced.service to open gpu2 again"}, wantNot: []string{"warning"}},
+		{args: "get holders gpu2", want: []string{"nvidia-persistenced"}},
+		{args: "uncordon gpu2", wantNot: []string{"asking"}},
 	})
 }
 

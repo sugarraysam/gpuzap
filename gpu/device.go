@@ -37,3 +37,10 @@ type DeviceFile struct {
 type DeviceLister interface {
 	Devices(ctx context.Context) ([]Device, error)
 }
+
+// Reattacher is a Device whose vendor daemons that hold every device, such as
+// nvidia-persistenced, can be asked to open it again once it is uncordoned,
+// without a restart that would touch every device.
+type Reattacher interface {
+	Reattach(ctx context.Context) error
+}

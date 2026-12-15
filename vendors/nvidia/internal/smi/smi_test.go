@@ -1,6 +1,7 @@
 package smi_test
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -30,18 +31,20 @@ func TestTool(t *testing.T) {
 		info     *gpu.DeviceInfo
 		out      string
 		code     int
-		health   bool
+		call     string // reset, unless health or persist
 		wantArgs string
 		wantErr  string
 	}{
 		{name: "reset", wantArgs: "--gpu-reset -i " + uuid + "\n"},
 		{name: "reset by PCI address while the UUID is unknown", info: &gpu.DeviceInfo{PCIAddress: bdf}, wantArgs: "--gpu-reset -i " + bdf + "\n"},
-		{name: "healthy while the UUID was unknown", info: &gpu.DeviceInfo{PCIAddress: bdf}, health: true, out: uuid + "\n", wantArgs: "--query-gpu=uuid --format=csv,noheader -i " + bdf + "\n"},
-		{name: "no UUID in the answer", info: &gpu.DeviceInfo{PCIAddress: bdf}, health: true, out: "\n", wantErr: "want a GPU UUID"},
+		{name: "healthy while the UUID was unknown", info: &gpu.DeviceInfo{PCIAddress: bdf}, call: "health", out: uuid + "\n", wantArgs: "--query-gpu=uuid --format=csv,noheader -i " + bdf + "\n"},
+		{name: "no UUID in the answer", info: &gpu.DeviceInfo{PCIAddress: bdf}, call: "health", out: "\n", wantErr: "want a GPU UUID"},
 		{name: "reset refused", out: "GPU is currently in use", code: 3, wantErr: "exit status 3: GPU is currently in use"},
-		{name: "healthy", health: true, out: uuid + "\n", wantArgs: "--query-gpu=uuid --format=csv,noheader -i " + uuid + "\n"},
-		{name: "fell off the bus", health: true, out: "Unable to determine the device handle", code: 4, wantErr: "exit status 4"},
-		{name: "another GPU answered", health: true, out: "GPU-other\n", wantErr: `answered "GPU-other"`},
+		{name: "healthy", call: "health", out: uuid + "\n", wantArgs: "--query-gpu=uuid --format=csv,noheader -i " + uuid + "\n"},
+		{name: "fell off the bus", call: "health", out: "Unable to determine the device handle", code: 4, wantErr: "exit status 4"},
+		{name: "another GPU answered", call: "health", out: "GPU-other\n", wantErr: `answered "GPU-other"`},
+		{name: "persist", call: "persist", out: "Enabled persistence mode for GPU 00000000:18:00.0.\n", wantArgs: "--persistence-mode=1 -i " + uuid + "\n"},
+		{name: "persist refused", call: "persist", out: "Insufficient Permissions", code: 4, wantErr: "exit status 4: Insufficient Permissions"},
 	}
 	for _, tt := range tests {
 		// Serial: a parallel fork inherits another subtest's write fd to its script, so exec gets ETXTBSY (golang/go#22315).
@@ -51,12 +54,11 @@ func TestTool(t *testing.T) {
 			if tt.info != nil {
 				info = *tt.info
 			}
-			var err error
-			if tt.health {
-				err = tool.Health(t.Context(), info)
-			} else {
-				err = tool.Reset(t.Context(), info)
+			call := map[string]func(context.Context, gpu.DeviceInfo) error{"health": tool.Health, "persist": tool.Persist}[tt.call]
+			if call == nil {
+				call = tool.Reset
 			}
+			err := call(t.Context(), info)
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 				return

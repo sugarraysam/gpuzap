@@ -47,8 +47,12 @@ func (u SystemdUnits) Drain(ctx context.Context, holders []Holder, dryRun bool) 
 	return nil
 }
 
-// Undrain starts every StopUnit gpuzap stopped; the units skip cordoned devices.
-func (u SystemdUnits) Undrain(ctx context.Context, _ bool) error {
+// Undrain starts the StopUnits gpuzap stopped once no GPU stays cordoned:
+// started earlier, a daemon would skip the cordoned GPU until restarted.
+func (u SystemdUnits) Undrain(ctx context.Context, last bool) error {
+	if !last {
+		return nil
+	}
 	for _, unit := range u.Host.HolderPolicy().StopUnits {
 		if err := u.Host.StartUnit(ctx, unit); err != nil {
 			return fmt.Errorf("start %s: %w", unit, err)

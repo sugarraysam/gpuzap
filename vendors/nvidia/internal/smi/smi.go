@@ -1,5 +1,6 @@
-// Package smi runs nvidia-smi to reset a GPU and to ask the driver whether a
-// GPU answers (ASSUMPTIONS.md N4, N6).
+// Package smi runs nvidia-smi to reset a GPU, to ask the driver whether a
+// GPU answers, and to have nvidia-persistenced keep it open (ASSUMPTIONS.md
+// N4, N6, N16).
 package smi
 
 import (
@@ -22,6 +23,13 @@ type Tool struct {
 // nvidia-persistenced holds it.
 func (t Tool) Reset(ctx context.Context, info gpu.DeviceInfo) error {
 	_, err := t.run(ctx, "--gpu-reset", "-i", id(info))
+	return err
+}
+
+// Persist asks nvidia-persistenced to keep the GPU open: with the daemon
+// running, nvidia-smi sets persistence mode through it (ASSUMPTIONS.md N16).
+func (t Tool) Persist(ctx context.Context, info gpu.DeviceInfo) error {
+	_, err := t.run(ctx, "--persistence-mode=1", "-i", id(info))
 	return err
 }
 

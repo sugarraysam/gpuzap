@@ -111,6 +111,7 @@ func newEmulatorHold(e *emulator) *cobra.Command {
 	cmd.Flags().StringVar(&p.Container, "container", "", "container the process runs in")
 	cmd.Flags().StringVar(&pod, "pod", "", "Kubernetes pod the process runs in, as NAMESPACE/NAME/CONTAINER; the kubelet restarts it after a stop")
 	cmd.Flags().StringToStringVar(&podLabels, "labels", nil, "labels of the pod")
+	cmd.Flags().BoolVar(&p.SkipsCordoned, "skips-cordoned", false, "when the kubelet restarts the pod's container, it starts on the GPUs it can open instead of failing on a cordoned one")
 	cmd.MarkFlagsMutuallyExclusive("unit", "container")
 	cmd.MarkFlagsMutuallyExclusive("unit", "pod")
 	return cmd

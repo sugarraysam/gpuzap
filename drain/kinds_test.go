@@ -144,3 +144,108 @@ func TestAnOperatorsUnloadStays(t *testing.T) {
 	require.NoError(t, e.helper().Uncordon(t.Context(), e.gpus("gpu1")))
 	require.False(t, moduleLoaded(t, e))
 }
+
+func (e *emulator) holding(name string) []string {
+	e.t.Helper()
+	holders, err := e.host.Holders(e.t.Context(), []gpu.DeviceFile{e.gpus(name)[0].Info().File})
+	require.NoError(e.t, err)
+	var commands []string
+	for _, h := range holders {
+		commands = append(commands, h.Command)
+	}
+	return commands
+}
+
+func TestUncordonBringsBackWhatStartedUnderACordon(t *testing.T) {
+	drained := func(names ...string) func(*emulator, drain.Helper) {
+		return func(e *emulator, h drain.Helper) {
+			require.NoError(e.t, h.Drain(e.t.Context(), e.gpus(names...), false))
+		}
+	}
+	uncordoned := func(names ...string) func(*emulator, drain.Helper) {
+		return func(e *emulator, h drain.Helper) { require.NoError(e.t, h.Uncordon(e.t.Context(), e.gpus(names...))) }
+	}
+	held := func(skips bool, gpus ...string) func(*emulator, drain.Helper) {
+		return func(e *emulator, _ drain.Helper) {
+			_, err := e.host.Hold(fakehost.Process{Command: "python", Pod: pod("ml", "trainer-0", "trainer"), SkipsCordoned: skips}, e.gpus(gpus...))
+			require.NoError(e.t, err)
+		}
+	}
+	persistencedRestarted := func(e *emulator, _ drain.Helper) {
+		require.NoError(e.t, e.host.Cordon(e.t.Context(), e.gpus("gpu2")[0].Info().File, 0))
+		require.NoError(e.t, e.host.SetUnit(fakehost.Persistenced, false))
+		require.NoError(e.t, e.host.SetUnit(fakehost.Persistenced, true))
+	}
+	tests := []struct {
+		name        string
+		setup       []func(*emulator, drain.Helper)
+		uncordon    string
+		wantOut     string
+		wantNotOut  string
+		wantHeld    map[string]string
+		wantNotHeld map[string]string
+	}{
+		{
+			name:        "DCGM stays stopped while a GPU stays cordoned",
+			setup:       []func(*emulator, drain.Helper){drained("gpu1", "gpu2")},
+			uncordon:    "gpu1",
+			wantNotHeld: map[string]string{"gpu1": "nv-hostengine", "gpu0": "nv-hostengine"},
+		},
+		{
+			name:     "the last uncordon starts DCGM",
+			setup:    []func(*emulator, drain.Helper){drained("gpu1", "gpu2"), uncordoned("gpu1")},
+			uncordon: "gpu2",
+			wantHeld: map[string]string{"gpu1": "nv-hostengine", "gpu2": "nv-hostengine"},
+		},
+		{
+			name:     "the last uncordon restarts a pod that started without the cordoned GPU",
+			setup:    []func(*emulator, drain.Helper){held(true, "gpu0", "gpu1"), drained("gpu1")},
+			uncordon: "gpu1",
+			wantOut:  "restarting pod ml/trainer-0 container trainer so it opens every GPU\n",
+			wantHeld: map[string]string{"gpu0": "python", "gpu1": "python"},
+		},
+		{
+			name:       "a pod in back-off starts with every GPU and is not restarted",
+			setup:      []func(*emulator, drain.Helper){held(false, "gpu0", "gpu1"), drained("gpu1")},
+			uncordon:   "gpu1",
+			wantNotOut: "restarting",
+			wantHeld:   map[string]string{"gpu1": "python"},
+		},
+		{
+			name:       "a pod gpuzap did not evict is not restarted",
+			setup:      []func(*emulator, drain.Helper){held(true, "gpu0"), drained("gpu1")},
+			uncordon:   "gpu1",
+			wantNotOut: "restarting",
+		},
+		{
+			name:     "persistenced started under a cordon opens the GPU again",
+			setup:    []func(*emulator, drain.Helper){persistencedRestarted},
+			uncordon: "gpu2",
+			wantOut:  "asking nvidia-persistenced.service to open gpu2 again\n",
+			wantHeld: map[string]string{"gpu2": "nvidia-persistenced"},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEmulator(t)
+			h := e.helper()
+			h.Pods = drain.PodPolicy{Evict: labels.Everything()}
+			for _, step := range tt.setup {
+				step(e, h)
+			}
+			e.out.Reset()
+
+			require.NoError(t, h.Uncordon(t.Context(), e.gpus(tt.uncordon)))
+			require.Contains(t, e.out.String(), tt.wantOut)
+			if tt.wantNotOut != "" {
+				require.NotContains(t, e.out.String(), tt.wantNotOut)
+			}
+			for name, command := range tt.wantHeld {
+				require.Contains(t, e.holding(name), command, name)
+			}
+			for name, command := range tt.wantNotHeld {
+				require.NotContains(t, e.holding(name), command, name)
+			}
+		})
+	}
+}

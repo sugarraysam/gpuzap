@@ -39,6 +39,10 @@ func (d Device) Health(context.Context) error {
 	return d.store.View(func(s *machine.State) error { return s.Health(d.gpu.Index) })
 }
 
+func (d Device) Reattach(context.Context) error {
+	return d.store.Update(func(s *machine.State) error { return s.Persist(d.gpu.Index) })
+}
+
 func (d Device) Reset(context.Context) error {
 	return d.store.Update(func(s *machine.State) error { return s.Reset(d.gpu.Index) })
 }

@@ -28,6 +28,14 @@ func Active(unit string) bool {
 }
 
 // ActiveState is unit's ActiveState, such as deactivating.
+// MainPID is the unit's main process, as systemd reports it.
+func MainPID(t *testing.T, unit string) string {
+	t.Helper()
+	out, err := exec.Command("systemctl", "show", "--property=MainPID", "--value", unit).Output()
+	require.NoError(t, err)
+	return strings.TrimSpace(string(out))
+}
+
 func ActiveState(t require.TestingT, unit string) string {
 	out, err := exec.Command("systemctl", "show", "--property=ActiveState", "--value", unit).Output()
 	require.NoError(t, err)

@@ -32,3 +32,5 @@ func (d Device) Info() gpu.DeviceInfo { return d.info }
 func (d Device) Health(ctx context.Context) error { return d.smi.Health(ctx, d.info) }
 
 func (d Device) Reset(ctx context.Context) error { return d.smi.Reset(ctx, d.info) }
+
+func (d Device) Reattach(ctx context.Context) error { return d.smi.Persist(ctx, d.info) }

@@ -13,7 +13,7 @@ drains nodes.
 | Pod on a node | process holding `/dev/nvidiaN` (`gpu.Holder`) |
 | `cordon` | new opens of the GPU fail with `EBUSY` (an eBPF cgroup device program); gpuzap's own reset is exempt. The cordons a drain takes are leased while it runs, so a gpuzap that dies fails open |
 | `drain` | cordon, stop the systemd units and the Kubernetes containers that hold the GPU, keep the vendor's daemons, refuse if anything else holds it |
-| `uncordon` | reopen the GPU and restart the stopped units; the kubelet restarts the stopped containers |
+| `uncordon` | reopen the GPU; the last uncordon starts the stopped units and restarts the stopped containers, so they open every GPU |
 | — | `reset`: reset drained GPUs and check their health; they stay cordoned until `uncordon`. It refuses, changing nothing, a GPU that is not drained, or one that resets together with a GPU not named |
 
 ## Install
@@ -48,7 +48,7 @@ gpuzap get holders gpu3            # who holds gpu3, and what a drain does with 
 gpuzap cordon gpu3                 # new opens of gpu3 fail; running workloads keep it
 gpuzap drain gpu3                  # also stop what holds it; refuse if anything else does
 gpuzap reset gpu3                  # reset and check health; gpu3 stays cordoned
-gpuzap uncordon gpu3               # reopen gpu3 and start the units the drain stopped
+gpuzap uncordon gpu3               # reopen gpu3; the last uncordon starts what the drain stopped
 ```
 
 Each command does one thing and refuses when it cannot, so a script chains
@@ -98,6 +98,21 @@ drain; `--keep-pods` leaves matching pods running, for a drain that does not
 reset. To move pods off a GPU for good, evict them through the API server
 instead.
 
+## Uncordon
+
+A daemon or a container that starts while a GPU is cordoned opens the
+others and runs without that one, even once it is uncordoned. So the units
+and containers a drain stopped come back only at the last uncordon, once no
+GPU is cordoned:
+
+- the units a drain stopped start again;
+- the pod containers a drain stopped, which the kubelet restarted under the
+  cordon, are stopped once more, so the kubelet starts them with every GPU.
+  A pod in back-off is left to its next start;
+- `nvidia-persistenced` is not restarted, which would touch every GPU: when
+  it holds other GPUs and not an uncordoned one, every uncordon asks it to
+  open that one with `nvidia-smi --persistence-mode=1 -i <uuid>`.
+
 ## Kernel modules
 
 Some holders are not processes. With `nvidia-drm` loaded with `modeset=1`,
@@ -120,8 +135,8 @@ whose spec lists `/dev/dri` devices gets none.
 `drain` and `reset` stop on SIGINT, SIGTERM or SIGHUP, and either leaves the
 GPUs cordoned: an interrupted drain keeps stopped what it stopped, and a GPU
 whose reset was interrupted is in an unknown state. `gpuzap uncordon`
-reopens them and starts the units gpuzap stopped. A second signal exits at
-once.
+reopens them, and the last one starts the units gpuzap stopped. A second
+signal exits at once.
 
 A drain killed outright (SIGKILL, the OOM killer) cannot settle its cordons.
 They are leased and lapse within 15 seconds, but the units it stopped stay
