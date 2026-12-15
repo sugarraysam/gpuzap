@@ -33,7 +33,8 @@ Every scenario runs on Ubuntu 24.04 (Linux 6.8) and Ubuntu 26.04 (Linux 7.0).
 |---|---|
 | `no-gpu` | No GPU driver loaded |
 | `hgx` | Eight GPUs under the NVIDIA driver, with persistenced, Fabric Manager and DCGM as host units |
-| `hgx-k8s` | `hgx` as a Kubernetes node: k3s with the systemd cgroup driver, and a device plugin offering `nvidia.com/gpu` |
+| `hgx-k8s` | `hgx` as a Kubernetes node: k3s on containerd (with runc) and the systemd cgroup driver, and a device plugin offering `nvidia.com/gpu` |
+| `hgx-k8s-crio` | `hgx-k8s` on CRI-O (with crun) instead of containerd |
 | `hgx-k8s-operator` | `hgx-k8s` run by the GPU Operator: its device plugin and DCGM exporter, a standalone DCGM and a monitoring agent each hold every GPU |
 
 | Model (`E2E_MODEL`) | GPU |
@@ -43,7 +44,7 @@ Every scenario runs on Ubuntu 24.04 (Linux 6.8) and Ubuntu 26.04 (Linux 7.0).
 
 A scenario is named `hgx-<model>-<behaviour>`, so the name says the host, the
 GPU and what is checked; a behaviour that needs Kubernetes starts with `k8s-`.
-Every behaviour runs on every model. CI builds its matrix from the
+Every behaviour runs on every model, except that CRI-O, the second runtime, runs on H100 alone. CI builds its matrix from the
 `molecule/*/molecule.yml` files.
 
 | Behaviour | Profile | Tests | H100 | H200 | Checks |
@@ -53,7 +54,8 @@ Every behaviour runs on every model. CI builds its matrix from the
 | `drain-units` | `hgx` | `TestHostDaemons`, `TestBlockingHolders` | ✓ | ✓ | Drain stops DCGM and keeps persistenced and Fabric Manager; uncordon starts only what drain stopped; a foreign service, a mapping alone or a bare process blocks a drain, stops nothing and blocks only its GPU. |
 | `cordon` | `hgx` | `TestCordon*` | ✓ | ✓ | A cordon refuses new opens of that GPU alone, by any process or service, and leaves its holders be; uncordon reopens it and unpins the program; a drain killed mid-run leaves its cordon only until the lease lapses. |
 | `reset` | `hgx` | `TestReset` | ✓ | ✓ | Reset refuses a GPU that is not cordoned or that DCGM still holds, resets the drained GPU alone with persistenced holding it, clears a fault a reset fixes, and leaves a GPU that stays broken NotReady and cordoned. |
-| `k8s-drain-pods` | `hgx-k8s` | `TestPods` | ✓ | ✓ | A pod given a GPU by the device plugin refuses a drain unless `--evict-pods` selects it; an evicted container restarts in place, backs off on `EBUSY` while its GPU is cordoned and gets the same GPU back after uncordon; pods on other GPUs are untouched; a pod kept with `--keep-pods` makes the reset refuse. |
+| `k8s-drain-pods` | `hgx-k8s` | `TestPods` | ✓ | ✓ | On containerd: a pod given a GPU by the device plugin refuses a drain unless `--evict-pods` selects it; an evicted container restarts in place, backs off on `EBUSY` while its GPU is cordoned and gets the same GPU back after uncordon; pods on other GPUs are untouched; a pod kept with `--keep-pods` makes the reset refuse. |
+| `k8s-crio-drain-pods` | `hgx-k8s-crio` | `TestPods` | ✓ | | The same on CRI-O, whose crun nests a container's processes one cgroup deeper. |
 | `k8s-operator-drain` | `hgx-k8s-operator` | `TestOperatorLayout` | ✓ | ✓ | Each operator pod blocks a drain, which names them all and stops none, unless `--evict-pods` selects every one; then they restart in place on the other GPUs and the GPU resets. |
 
 The playbooks every scenario shares:

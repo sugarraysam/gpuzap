@@ -1,0 +1,24 @@
+# A single-node k3s on {{ kubernetes_runtime }} with the systemd cgroup driver,
+# as the kubelet runs on a real GPU node: e2e/ASSUMPTIONS.md E11.
+[Unit]
+Description=k3s server on {{ kubernetes_runtime }}
+Wants=network-online.target {{ kubernetes_units[kubernetes_runtime] }}
+After=network-online.target {{ kubernetes_units[kubernetes_runtime] }}
+
+[Service]
+Type=notify
+ExecStart=/usr/local/bin/k3s server \
+  --container-runtime-endpoint unix://{{ kubernetes_sockets[kubernetes_runtime] }} \
+  --kubelet-arg cgroup-driver=systemd \
+  --flannel-backend none \
+  --disable-network-policy \
+  --disable traefik,servicelb,metrics-server,local-storage,coredns \
+  --write-kubeconfig-mode 0644
+KillMode=process
+Delegate=yes
+LimitNOFILE=1048576
+Restart=always
+RestartSec=5s
+
+[Install]
+WantedBy=multi-user.target

@@ -19,10 +19,14 @@ const (
 	pauseImage = "registry.k8s.io/pause:3.10.1@sha256:278fb9dbcca9518083ad1e11276933a2e96f23de604a3a08cc3c80002767d24c"
 )
 
+// runtimeScopes is the prefix of a container's systemd scope (E11).
+var runtimeScopes = map[string]string{"containerd": "/cri-containerd-", "crio": "/crio-"}
+
 func needKubernetes(t *testing.T) {
 	t.Helper()
 	needHostDaemons(t)
 	require.Contains(t, profile.Roles, "gpu_device_plugin", "profile %s has no device plugin", profile.Name)
+	require.Contains(t, runtimeScopes, profile.Runtime, "profile %s names no container runtime", profile.Name)
 }
 
 func kubectl(t *testing.T, stdin string, args ...string) string {
@@ -123,11 +127,14 @@ func TestPods(t *testing.T) {
 			args := append([]string{"get", "holders", gpu}, strings.Fields(flags)...)
 			var found bool
 			for _, row := range rows(t, mustGpuzap(t, args...)) {
-				if row["POD"] == trainer {
-					found = true
-					require.Equal(t, "trainer", row["COMMAND"])
-					require.Equal(t, want, row["ON DRAIN"], flags)
+				if row["POD"] != trainer {
+					continue
 				}
+				found = true
+				require.Equal(t, "trainer", row["COMMAND"])
+				cgroup := readTrim(t, "/proc/"+row["PID"]+"/cgroup")
+				require.Contains(t, cgroup, runtimeScopes[profile.Runtime], "the pod runs under %s", profile.Runtime)
+				require.Equal(t, want, row["ON DRAIN"], flags)
 			}
 			require.True(t, found, "no holder in %s", trainer)
 		}
