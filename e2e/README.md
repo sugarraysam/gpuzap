@@ -35,7 +35,7 @@ Every scenario runs on Ubuntu 24.04 (Linux 6.8) and Ubuntu 26.04 (Linux 7.0).
 |---|---|
 | `no-gpu` | No GPU driver loaded |
 | `hgx` | Eight GPUs under the NVIDIA driver, with persistenced, Fabric Manager and DCGM as host units |
-| `hgx-k8s` | `hgx` as a Kubernetes node: k3s on containerd (with runc) and the systemd cgroup driver, and a device plugin offering `nvidia.com/gpu` |
+| `hgx-k8s` | `hgx` as a Kubernetes node: k3s on containerd (with runc) and the systemd cgroup driver, Cilium as the pod network, and a device plugin offering `nvidia.com/gpu` |
 | `hgx-k8s-crio` | `hgx-k8s` on CRI-O (with crun) instead of containerd |
 | `hgx-k8s-operator` | `hgx-k8s` run by the GPU Operator: its device plugin and DCGM exporter, a standalone DCGM and a monitoring agent each hold every GPU |
 

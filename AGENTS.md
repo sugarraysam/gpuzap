@@ -69,6 +69,8 @@ make tag VERSION=v0.1.0-alpha          # after that PR merges: git tag -s, push
   behaviour runs on every model. e2e tests sit in the lowest layer that has
   what they need (`e2e/tests/{driver,host,kubernetes}`) and share helpers
   through `e2e/internal/lib`. See `e2e/README.md`.
+- An e2e Kubernetes node's pod network is Cilium, and only Cilium: no other
+  CNI, k3s's flannel included.
 - The project is independent: no references to any company's internal
   systems, hosts or tooling, in code, docs, commits or PRs.
 - Tests are table-driven and use testify's `require`.

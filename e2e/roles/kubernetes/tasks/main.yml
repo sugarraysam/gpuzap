@@ -1,4 +1,6 @@
 ---
+# containerd runs each pod's loopback with the reference CNI plugins; Cilium
+# brings its own plugin for the pod network.
 - name: Download the CNI plugins
   ansible.builtin.get_url:
     url: "{{ kubernetes_cni_url }}"
@@ -21,14 +23,7 @@
     src: /usr/local/lib/cni-plugins-{{ kubernetes_cni_version }}.tgz
     dest: /opt/cni/bin
     remote_src: true
-    creates: /opt/cni/bin/bridge
-
-- name: Configure the pod network
-  ansible.builtin.copy:
-    src: 10-bridge.conflist
-    dest: /etc/cni/net.d/10-bridge.conflist
-    mode: "0644"
-  register: kubernetes_cni_conf
+    creates: /opt/cni/bin/loopback
 
 - name: Install the {{ kubernetes_runtime }} container runtime
   ansible.builtin.include_tasks: "{{ kubernetes_runtime }}.yml"
@@ -62,6 +57,46 @@
     enabled: true
     state: started
     daemon_reload: true
+
+- name: Download the Cilium CLI
+  ansible.builtin.get_url:
+    url: "{{ kubernetes_cilium_cli_url }}"
+    checksum: sha256:{{ kubernetes_cilium_cli_url }}.sha256sum
+    dest: /usr/local/lib/cilium-cli-{{ kubernetes_cilium_cli_version }}.tar.gz
+    mode: "0644"
+    timeout: 600
+  vars:
+    kubernetes_cilium_cli_url: https://github.com/cilium/cilium-cli/releases/download/v{{ kubernetes_cilium_cli_version }}/cilium-linux-{{ kubernetes_arch }}.tar.gz
+
+- name: Install the Cilium CLI
+  ansible.builtin.unarchive:
+    src: /usr/local/lib/cilium-cli-{{ kubernetes_cilium_cli_version }}.tar.gz
+    dest: /usr/local/bin
+    remote_src: true
+    creates: /usr/local/bin/cilium
+
+# As Cilium's guide for k3s has it: k3s runs without flannel or its network
+# policy controller, and Cilium hands out pod addresses from k3s's cluster CIDR.
+- name: Install Cilium {{ kubernetes_cilium_version }}
+  ansible.builtin.command:
+    argv:
+      - cilium
+      - install
+      - --version={{ kubernetes_cilium_version }}
+      - --set=k8sServiceHost=127.0.0.1
+      - --set=k8sServicePort=6443
+      - --set=operator.replicas=1
+      - --set=ipam.operator.clusterPoolIPv4PodCIDRList=10.42.0.0/16
+      - --wait
+    creates: /etc/cni/net.d/05-cilium.conflist
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+
+- name: Wait for Cilium
+  ansible.builtin.command: cilium status --wait --wait-duration=5m
+  environment:
+    KUBECONFIG: /etc/rancher/k3s/k3s.yaml
+  changed_when: false
 
 - name: Wait for the node to be Ready
   ansible.builtin.command: kubectl wait --for=condition=Ready node --all --timeout=60s

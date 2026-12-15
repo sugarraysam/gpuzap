@@ -24,4 +24,4 @@
   ansible.builtin.systemd_service:
     name: crio.service
     enabled: true
-    state: "{{ 'restarted' if kubernetes_crio_pkg.changed or kubernetes_cni_conf.changed else 'started' }}"
+    state: "{{ 'restarted' if kubernetes_crio_pkg.changed else 'started' }}"

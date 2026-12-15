@@ -36,7 +36,8 @@ reads only its exit status and the UUID. The module's test controls live in
 (`e2e/internal/gpuhold`) under each daemon's name, so the kernel's comm is
 theirs: `nvidia-persiste` (15 bytes), `nv-hostengine`, `nv-fabricmanager`.
 
-`roles/kubernetes` runs a single-node k3s on CRI-O (E11), and
+`roles/kubernetes` runs a single-node k3s on containerd or CRI-O (E11), with
+Cilium as its pod network, and
 `roles/gpu_device_plugin` stands in for the vendor's device plugin with
 [generic-device-plugin](https://github.com/squat/generic-device-plugin),
 offering the same resource and device files (E12).
