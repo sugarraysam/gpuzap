@@ -100,7 +100,11 @@ func getHolders(cmd *cobra.Command, h drain.Helper, args []string) error {
 	return table(cmd.OutOrStdout(), func(w io.Writer) error {
 		fmt.Fprintln(w, "GPU\tPID\tCOMMAND\tUNIT\tCONTAINER\tPOD\tON DRAIN")
 		for _, holder := range holders {
-			fmt.Fprintf(w, "%s\t%d\t%s\t%s\t%s\t%s\t%s\n", byPath[holder.Path].Name, holder.PID, holder.Command,
+			pid, command := strconv.Itoa(holder.PID), holder.Command
+			if holder.Module != "" {
+				pid, command = "-", "["+holder.Module+"]"
+			}
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", byPath[holder.Path].Name, pid, command,
 				dash(holder.Unit), dash(drain.ShortID(holder.Container)), podString(holder.Pod), h.Classify(holder))
 		}
 		return nil
