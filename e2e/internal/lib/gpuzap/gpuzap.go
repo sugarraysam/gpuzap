@@ -5,6 +5,7 @@
 package gpuzap
 
 import (
+	"encoding/json"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -27,6 +28,18 @@ func MustRun(t *testing.T, args ...string) string {
 	out, err := Run(t, args...)
 	require.NoError(t, err, out)
 	return out
+}
+
+// JSON runs gpuzap with args and --json, and decodes what it prints on stdout into v.
+func JSON(t *testing.T, v any, args ...string) {
+	t.Helper()
+	cmd := exec.Command("gpuzap", append(args, "--json")...)
+	var stderr strings.Builder
+	cmd.Stderr = &stderr
+	out, err := cmd.Output()
+	t.Logf("gpuzap %s --json\n%s%s", strings.Join(args, " "), out, stderr.String())
+	require.NoError(t, err, stderr.String())
+	require.NoError(t, json.Unmarshal(out, v), string(out))
 }
 
 // Rows parses a table gpuzap printed, cutting each line at the columns of its

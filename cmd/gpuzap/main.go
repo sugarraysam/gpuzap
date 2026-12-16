@@ -18,7 +18,7 @@ func main() {
 		<-ctx.Done()
 		stop() // a second signal stops gpuzap without cleaning up
 	}()
-	err := cli.New(version).ExecuteContext(ctx)
+	err := cli.Execute(ctx, cli.New(version))
 	stop()
 	if err != nil {
 		os.Exit(1)
