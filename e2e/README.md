@@ -38,6 +38,8 @@ Every scenario runs on Ubuntu 24.04 (Linux 6.8) and Ubuntu 26.04 (Linux 7.0).
 | `hgx-k8s` | `hgx` as a Kubernetes node: k3s on containerd (with runc) and the systemd cgroup driver, Cilium as the pod network, and a device plugin offering `nvidia.com/gpu` |
 | `hgx-k8s-crio` | `hgx-k8s` on CRI-O (with crun) instead of containerd |
 | `hgx-k8s-operator` | `hgx-k8s` run by the GPU Operator: its device plugin and DCGM exporter, a standalone DCGM and a monitoring agent each hold every GPU |
+| `hgx-modeset` | Eight GPUs under a 580 driver with a fake `nvidia_drm` loaded with `modeset=1`, and no host daemons |
+| `hgx-modeset-595` | `hgx-modeset` on driver 595.44.02, whose nvidia-drm hold a reset no longer counts |
 
 | Model (`E2E_MODEL`) | GPU |
 |---|---|
@@ -59,13 +61,15 @@ Every behaviour runs on every model, except that CRI-O, the second runtime, runs
 | `k8s-drain-pods` | `hgx-k8s` | `TestPods` | ✓ | ✓ | On containerd: a pod given a GPU by the device plugin refuses a drain unless `--evict-pods` selects it; an evicted container restarts in place, backs off on `EBUSY` while its GPU is cordoned and gets the same GPU back after uncordon; pods on other GPUs are untouched; a pod kept with `--keep-pods` makes the reset refuse; with the container runtime stopped or frozen, a drain refuses and stops nothing. |
 | `k8s-crio-drain-pods` | `hgx-k8s-crio` | `TestPods` | ✓ | | The same on CRI-O, whose crun nests a container's processes one cgroup deeper. |
 | `k8s-operator-drain` | `hgx-k8s-operator` | `TestOperatorLayout` | ✓ | ✓ | Each operator pod blocks a drain, which names them all and stops none, unless `--evict-pods` selects every one; then they restart in place on the other GPUs and the GPU resets. |
+| `modeset-reset` | `hgx-modeset` | `TestKernelModule` | ✓ | ✓ | On driver 580, nvidia_drm with `modeset=1` holds every GPU: a drain refuses and names `--unload-modules`; with it, the drain unloads nvidia_drm, the GPU resets, and the last uncordon loads nvidia_drm again with `modeset=Y`. |
+| `modeset-595-reset` | `hgx-modeset-595` | `TestKernelModule` | ✓ | ✓ | On driver 595.44.02 the same nvidia_drm no longer stops a reset: `get host` shows the gate, and drain and reset go through with nvidia_drm loaded. |
 
 The tests come in layers, each needing more of the host than the one before;
 each layer is a Go package, and its tests only use the `internal/lib` packages:
 
 | Layer | Needs | Tests |
 |---|---|---|
-| `tests/driver` | the vendor driver, or none | `TestDiscover`, `TestNoGPU` |
+| `tests/driver` | the vendor driver, or none | `TestDiscover`, `TestNoGPU`, `TestKernelModule` |
 | `tests/host` | the driver and the vendor's host daemons | `TestHostDaemons`, `TestBlockingHolders`, `TestCordon*`, `TestReset`, `TestUnitFaults` |
 | `tests/kubernetes` | the host as a Kubernetes node with a device plugin | `TestPods`, `TestOperatorLayout` |
 
@@ -126,6 +130,8 @@ A profile is a new `profiles/<profile>.yml`, for a host of a new shape:
 profile:
   vendor: nvidia            # roles/fake_<vendor>, or none
   gpus: 8
+  driver: "580.159.03"      # the version the fake driver reports (default 580.159.03)
+  nvidia_drm: false         # load a fake nvidia_drm with modeset=1
   roles: []                 # what else runs on the host, in order
 ```
 

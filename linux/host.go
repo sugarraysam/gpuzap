@@ -12,6 +12,7 @@ import (
 	"github.com/sugarraysam/gpuzap/linux/cordon"
 	"github.com/sugarraysam/gpuzap/linux/holders"
 	"github.com/sugarraysam/gpuzap/linux/lock"
+	"github.com/sugarraysam/gpuzap/linux/modules"
 	"github.com/sugarraysam/gpuzap/linux/units"
 )
 
@@ -22,6 +23,7 @@ type Host struct {
 	cordon.Cordoner
 	holders.Finder
 	units.Manager
+	modules.Unloader
 	lock.Locker
 	// Containers is nil on a host without Kubernetes.
 	Containers containers.Runtime
@@ -29,7 +31,9 @@ type Host struct {
 	// Kernel is the running kernel's release, as uname -r prints it.
 	Kernel string
 	Driver gpu.DriverReader
-	// Modules finds the kernel modules holding devices; nil when the vendor knows none.
+	// Modules finds what holds devices besides the processes that open them:
+	// kernel modules, and processes holding them through another device
+	// file. Nil when the vendor knows of none.
 	Modules gpu.HolderFinder
 }
 
@@ -58,21 +62,21 @@ func (h Host) Inspect(ctx context.Context) (gpu.HostInfo, error) {
 
 func (h Host) HolderPolicy() gpu.HolderPolicy { return h.Policy }
 
-// Holders finds the processes holding files, the pod of each one in a
-// container, and the kernel modules holding them.
+// Holders finds the processes holding files, what the vendor knows holds
+// them besides, and the pod of each holder in a container.
 func (h Host) Holders(ctx context.Context, files []gpu.DeviceFile) ([]gpu.Holder, error) {
 	found, err := h.Finder.Holders(ctx, files)
 	if err != nil {
 		return nil, err
 	}
-	if err := containers.Resolve(ctx, h.Containers, found); err != nil {
-		return nil, err
+	if h.Modules != nil {
+		more, err := h.Modules.Holders(ctx, files)
+		if err != nil {
+			return nil, err
+		}
+		found = append(found, more...)
 	}
-	if h.Modules == nil {
-		return found, nil
-	}
-	modules, err := h.Modules.Holders(ctx, files)
-	return append(found, modules...), err
+	return found, containers.Resolve(ctx, h.Containers, found)
 }
 
 func (h Host) StopContainer(ctx context.Context, id string, grace time.Duration) error {

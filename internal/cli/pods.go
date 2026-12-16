@@ -12,8 +12,9 @@ import (
 )
 
 type podFlags struct {
-	evict, keep string
-	grace       time.Duration
+	evict, keep   string
+	grace         time.Duration
+	unloadModules bool
 }
 
 func (p *podFlags) register(cmd *cobra.Command, grace bool) {
@@ -27,6 +28,9 @@ func (p *podFlags) register(cmd *cobra.Command, grace bool) {
 		cmd.Flags().DurationVar(&p.grace, "grace-period", 0,
 			"how long a stopped container has to exit before it is killed; 0 uses each pod's terminationGracePeriodSeconds")
 	}
+	cmd.Flags().BoolVar(&p.unloadModules, "unload-modules", false,
+		"let the drain unload the kernel modules holding the GPUs, such as nvidia_drm; the last uncordon loads them again. "+
+			"While one is out, it is out for every GPU of the host")
 }
 
 func (p *podFlags) apply(h *drain.Helper) error {
@@ -46,6 +50,7 @@ func (p *podFlags) apply(h *drain.Helper) error {
 		}
 	}
 	h.GracePeriod = p.grace
+	h.UnloadModules = p.unloadModules
 	return nil
 }
 

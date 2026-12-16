@@ -11,10 +11,11 @@ import (
 
 func (h Helper) env() *kind.Env {
 	return &kind.Env{
-		Host:   h.Host,
-		Printf: h.printf,
-		Pod:    func(p gpu.Pod) kind.Action { return kind.Action(h.Pods.classify(p)) },
-		Grace:  func(p gpu.Pod) time.Duration { return cmp.Or(h.GracePeriod, p.GracePeriod, DefaultGracePeriod) },
+		Host:          h.Host,
+		Printf:        h.printf,
+		Pod:           func(p gpu.Pod) kind.Action { return kind.Action(h.Pods.classify(p)) },
+		Grace:         func(p gpu.Pod) time.Duration { return cmp.Or(h.GracePeriod, p.GracePeriod, DefaultGracePeriod) },
+		UnloadModules: h.UnloadModules,
 	}
 }
 

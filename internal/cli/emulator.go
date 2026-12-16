@@ -48,7 +48,7 @@ func newEmulator(o *options, e *emulator) *cobra.Command {
 		},
 	}
 	cmd.AddCommand(newEmulatorInit(e), newEmulatorHold(e), newEmulatorRelease(e),
-		newEmulatorUnit(e, "start"), newEmulatorUnit(e, "stop"), newEmulatorFault(e))
+		newEmulatorUnit(e, "start"), newEmulatorUnit(e, "stop"), newEmulatorFault(e), newEmulatorModule(e))
 	return cmd
 }
 
@@ -189,4 +189,44 @@ func parsePod(s string, podLabels map[string]string) (*gpu.Pod, error) {
 		return nil, fmt.Errorf("pod %q: want NAMESPACE/NAME/CONTAINER", s)
 	}
 	return &gpu.Pod{Namespace: parts[0], Name: parts[1], UID: "uid-" + parts[1], Container: parts[2], Labels: podLabels}, nil
+}
+
+func newEmulatorModule(e *emulator) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "module",
+		Short: "Load or unload an emulated kernel module, as an operator would",
+	}
+	cmd.AddCommand(&cobra.Command{
+		Use:     "load MODULE [PARAM=VALUE...]",
+		Short:   "Load a kernel module with its parameters",
+		Example: "  gpuzap emulator module load nvidia_drm modeset=Y",
+		Args:    cobra.MinimumNArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			params := map[string]string{}
+			for _, kv := range args[1:] {
+				k, v, ok := strings.Cut(kv, "=")
+				if !ok {
+					return fmt.Errorf("parameter %q: want NAME=VALUE", kv)
+				}
+				params[k] = v
+			}
+			if err := e.host().SetModule(args[0], true, params); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s loaded\n", args[0])
+			return nil
+		},
+	}, &cobra.Command{
+		Use:   "unload MODULE",
+		Short: "Unload a kernel module",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			if err := e.host().SetModule(args[0], false, nil); err != nil {
+				return err
+			}
+			fmt.Fprintf(cmd.OutOrStdout(), "%s unloaded\n", args[0])
+			return nil
+		},
+	})
+	return cmd
 }

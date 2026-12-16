@@ -219,3 +219,29 @@ func (h Host) UnitActive(name string) (active bool, err error) {
 	})
 	return active, err
 }
+
+// SetModule loads or unloads a kernel module the way an operator would,
+// outside gpuzap. Params apply to a load.
+func (h Host) SetModule(name string, loaded bool, params map[string]string) error {
+	return h.store.Update(func(s *machine.State) error {
+		if loaded {
+			s.LoadModule(name, params)
+		} else {
+			s.UnloadModule(name)
+		}
+		return nil
+	})
+}
+
+// ModuleLoaded reports whether the module is loaded.
+func (h Host) ModuleLoaded(name string) (loaded bool, err error) {
+	err = h.store.View(func(s *machine.State) error {
+		for _, m := range s.Modules {
+			if m.Name == name {
+				loaded = m.Loaded
+			}
+		}
+		return nil
+	})
+	return loaded, err
+}

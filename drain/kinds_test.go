@@ -2,6 +2,7 @@ package drain_test
 
 import (
 	"context"
+	"errors"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -61,4 +62,85 @@ func TestKernelModuleBlocks(t *testing.T) {
 	err := e.helper().Drain(t.Context(), e.gpus("gpu3"), false)
 	require.EqualError(t, err, "cannot drain: gpu3 held by kernel module nvidia_drm (unload it)")
 	require.ErrorContains(t, e.helper().Reset(t.Context(), e.gpus("gpu3"), true), "gpu3 held by kernel module nvidia_drm")
+}
+
+func TestDrainUnloadsModules(t *testing.T) {
+	tests := []struct {
+		name       string
+		failUnload bool
+		also       string
+		wantErr    string
+		wantOut    string
+		// loaded after the drain, after the first uncordon, and after the last.
+		wantLoaded [3]bool
+	}{
+		{
+			name:       "the drain unloads it, the uncordon loads it",
+			wantOut:    "unloading kernel module nvidia_drm\n",
+			wantLoaded: [3]bool{false, true, true},
+		},
+		{
+			name:       "it stays out while another GPU is drained",
+			also:       "gpu5",
+			wantOut:    "unloading kernel module nvidia_drm\n",
+			wantLoaded: [3]bool{false, false, true},
+		},
+		{
+			name:       "a module that will not unload refuses the drain",
+			failUnload: true,
+			wantErr:    "unload nvidia_drm: in use",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEmulator(t)
+			require.NoError(t, e.host.SetModule("nvidia_drm", true, map[string]string{"modeset": "Y"}))
+			if tt.failUnload {
+				e.view = busyModules{e.host}
+			}
+			h := e.helper()
+			h.UnloadModules = true
+			drained := e.gpus("gpu3")
+			if tt.also != "" {
+				drained = append(drained, e.gpus(tt.also)...)
+			}
+			err := h.Drain(t.Context(), drained, false)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+				require.True(t, moduleLoaded(t, e))
+				return
+			}
+			require.NoError(t, err)
+			require.Contains(t, e.out.String(), tt.wantOut)
+			require.Equal(t, tt.wantLoaded[0], moduleLoaded(t, e))
+
+			require.NoError(t, h.Reset(t.Context(), e.gpus("gpu3"), false), "a reset needs no flag once the module is out")
+			require.NoError(t, h.Uncordon(t.Context(), e.gpus("gpu3")))
+			require.Equal(t, tt.wantLoaded[1], moduleLoaded(t, e))
+			require.NoError(t, h.Uncordon(t.Context(), drained))
+			require.Equal(t, tt.wantLoaded[2], moduleLoaded(t, e))
+		})
+	}
+}
+
+func moduleLoaded(t *testing.T, e *emulator) bool {
+	t.Helper()
+	loaded, err := e.host.ModuleLoaded("nvidia_drm")
+	require.NoError(t, err)
+	return loaded
+}
+
+// busyModules is a host whose modules refuse to unload.
+type busyModules struct{ fakehost.Host }
+
+func (busyModules) UnloadModule(context.Context, string) error {
+	return errors.New("in use: 1 reference")
+}
+
+func TestAnOperatorsUnloadStays(t *testing.T) {
+	e := newEmulator(t)
+	require.NoError(t, e.host.SetModule("nvidia_drm", true, map[string]string{"modeset": "Y"}))
+	require.NoError(t, e.host.SetModule("nvidia_drm", false, nil))
+	require.NoError(t, e.helper().Uncordon(t.Context(), e.gpus("gpu1")))
+	require.False(t, moduleLoaded(t, e))
 }

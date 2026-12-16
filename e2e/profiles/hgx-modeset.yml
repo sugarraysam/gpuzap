@@ -1,0 +1,9 @@
+---
+# An HGX host (E2E_MODEL) whose driver predates reset-aware nvidia-drm,
+# loaded with modeset=1: nvidia-drm holds every GPU and a reset refuses (E17).
+profile:
+  vendor: nvidia
+  gpus: 8
+  driver: "580.159.03"
+  nvidia_drm: true
+  roles: []

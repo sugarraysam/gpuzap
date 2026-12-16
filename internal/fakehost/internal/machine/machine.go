@@ -21,6 +21,8 @@ import (
 
 	"github.com/sugarraysam/gpuzap/gpu"
 	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/nvidia"
+	"github.com/sugarraysam/gpuzap/internal/gate"
+	"github.com/sugarraysam/gpuzap/internal/nvidiadrm"
 )
 
 type State struct {
@@ -33,7 +35,64 @@ type State struct {
 	CrashLooping []Process `json:",omitempty"`
 	Units        []Unit
 	Cordons      []Cordon
+	Modules      []Module `json:",omitempty"`
 	NextPID      int
+}
+
+// Module is a kernel module, loaded or not.
+type Module struct {
+	Name   string
+	Loaded bool
+	Params map[string]string `json:",omitempty"`
+	// UnloadedByGpuzap marks a module gpuzap unloaded and may load again.
+	UnloadedByGpuzap bool `json:",omitempty"`
+}
+
+func (s *State) module(name string) *Module {
+	for i := range s.Modules {
+		if s.Modules[i].Name == name {
+			return &s.Modules[i]
+		}
+	}
+	s.Modules = append(s.Modules, Module{Name: name})
+	return &s.Modules[len(s.Modules)-1]
+}
+
+// LoadModule loads a module the way an operator would, outside gpuzap.
+func (s *State) LoadModule(name string, params map[string]string) {
+	m := s.module(name)
+	m.Loaded, m.Params, m.UnloadedByGpuzap = true, params, false
+}
+
+// UnloadModule unloads a module the way an operator would, outside gpuzap.
+func (s *State) UnloadModule(name string) {
+	m := s.module(name)
+	m.Loaded, m.UnloadedByGpuzap = false, false
+}
+
+// UnloadModuleForGpuzap unloads a loaded module and marks it as unloaded by gpuzap.
+func (s *State) UnloadModuleForGpuzap(name string) {
+	if m := s.module(name); m.Loaded {
+		m.Loaded, m.UnloadedByGpuzap = false, true
+	}
+}
+
+// LoadModuleForGpuzap loads the module, with its old parameters, only if gpuzap unloaded it.
+func (s *State) LoadModuleForGpuzap(name string) {
+	if m := s.module(name); m.UnloadedByGpuzap {
+		m.Loaded, m.UnloadedByGpuzap = true, false
+	}
+}
+
+// DRMBlocks reports whether nvidia-drm holds every GPU in a way a reset
+// counts (ASSUMPTIONS.md A21).
+func (s *State) DRMBlocks() bool {
+	var m Module
+	if i := slices.IndexFunc(s.Modules, func(x Module) bool { return x.Name == nvidiadrm.Module }); i >= 0 {
+		m = s.Modules[i]
+	}
+	v, _ := gate.Parse(s.Driver)
+	return nvidiadrm.Blocks(m.Loaded, m.Params["modeset"] == "Y" || m.Params["modeset"] == "1", v)
 }
 
 // Cordon is a cordoned device file. A zero Lapses never lapses.
@@ -277,6 +336,9 @@ func (s *State) Reset(indices ...int) error {
 		g, err := s.GPU(i)
 		if err != nil {
 			return err
+		}
+		if s.DRMBlocks() {
+			return fmt.Errorf("%s: In use by another client", g.Name())
 		}
 		for _, p := range s.Processes {
 			if p.Command != nvidia.ResetTolerates && slices.Contains(p.Paths, g.File().Path) {

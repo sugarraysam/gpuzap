@@ -10,6 +10,7 @@ import (
 	"strconv"
 
 	"github.com/sugarraysam/gpuzap/gpu"
+	"github.com/sugarraysam/gpuzap/internal/nvidiadrm"
 	"github.com/sugarraysam/gpuzap/linux"
 	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/devices/hopper"
 	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/devices/unknown"
@@ -21,7 +22,10 @@ import (
 const major = 195
 
 func New() linux.Host {
-	return linux.NewHost(devices{root: os.DirFS("/")}, HolderPolicy())
+	d := devices{root: os.DirFS("/")}
+	h := linux.NewHost(d, HolderPolicy())
+	h.Modules = kernelHolders{root: d.root}
+	return h
 }
 
 type devices struct {
@@ -57,9 +61,11 @@ func (d devices) Devices(context.Context) ([]gpu.Device, error) {
 // HolderPolicy follows NVIDIA's reset procedure: stop DCGM, and leave
 // nvidia-persistenced and Fabric Manager running, on the host or in the GPU
 // Operator's driver container (fakehost ASSUMPTIONS.md A3, A6, A7, A17).
+// A drain may unload nvidia-drm (ASSUMPTIONS.md N9, N15).
 func HolderPolicy() gpu.HolderPolicy {
 	return gpu.HolderPolicy{
-		StopUnits:    []string{"nvidia-dcgm.service"},
-		KeepCommands: []string{"nvidia-persistenced", "nv-fabricmanager"},
+		StopUnits:     []string{"nvidia-dcgm.service"},
+		KeepCommands:  []string{"nvidia-persistenced", "nv-fabricmanager"},
+		UnloadModules: []string{nvidiadrm.Module},
 	}
 }

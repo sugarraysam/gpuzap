@@ -102,6 +102,33 @@ func TestDriverContainerScenario(t *testing.T) {
 	})
 }
 
+func TestKernelModuleScenario(t *testing.T) {
+	const note = "gpu1 held by kernel module nvidia_drm (nvidia-drm's hold is reset-aware since 595.44.02; this host runs 580.159.03; drain with --unload-modules to unload it)"
+	run(t, []step{
+		{args: "emulator init --gpus 4", want: []string{"emulating 4 x h100"}},
+		{args: "emulator module load nvidia_drm modeset=Y", want: []string{"nvidia_drm loaded"}},
+		{args: "get holders gpu1", want: []string{"gpu1   -      [nvidia_drm]", "block"}},
+		{args: "get holders gpu1 --unload-modules", want: []string{"[nvidia_drm]", "evict"}},
+		{args: "drain gpu1", wantErr: note},
+		{args: "reset gpu1 --dry-run", wantErr: "gpu1 held by kernel module nvidia_drm"},
+		{args: "drain gpu1 --unload-modules --dry-run", want: []string{"unloading kernel module nvidia_drm (dry run)"}},
+		{args: "drain gpu1 --unload-modules", want: []string{"unloading kernel module nvidia_drm\n", "gpu1 drained"}},
+		{args: "get holders gpu1", wantNot: []string{"nvidia_drm"}},
+		{args: "reset gpu1", want: []string{"gpu1 reset"}},
+		{args: "uncordon gpu1", want: []string{"gpu1 uncordoned"}},
+		{args: "get holders gpu1", want: []string{"[nvidia_drm]"}},
+		{args: "emulator init --gpus 4 --driver 595.44.02", want: []string{"emulating 4 x h100"}},
+		{args: "emulator module load nvidia_drm modeset=Y", want: []string{"nvidia_drm loaded"}},
+		{args: "get holders gpu1", wantNot: []string{"nvidia_drm"}},
+		{args: "drain gpu1", want: []string{"gpu1 drained"}},
+		{args: "reset gpu1", want: []string{"gpu1 reset"}, wantNot: []string{"unloading"}},
+		{args: "emulator init --gpus 4", want: []string{"emulating 4 x h100"}},
+		{args: "emulator module load nvidia_drm modeset=N", want: []string{"nvidia_drm loaded"}},
+		{args: "drain gpu1", want: []string{"gpu1 drained"}},
+		{args: "reset gpu1", want: []string{"gpu1 reset"}},
+	})
+}
+
 func run(t *testing.T, steps []step) {
 	t.Helper()
 	state := filepath.Join(t.TempDir(), "emulator.json")
