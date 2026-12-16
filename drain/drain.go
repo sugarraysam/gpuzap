@@ -527,13 +527,19 @@ func (h Helper) resetAndCheck(ctx context.Context, group []gpu.Device) (err erro
 	if err != nil {
 		return err
 	}
+	// Together, the checks bring up once the GPUs nothing holds after the reset (vendors/nvidia ASSUMPTIONS.md N18).
 	return h.phase(ctx, PhaseHealth, group, func(ctx context.Context) error {
-		for _, d := range group {
-			if err := d.Health(ctx); err != nil {
-				return fmt.Errorf("%s unhealthy after reset: %w", d.Info().Name, err)
-			}
+		errs := make([]error, len(group))
+		var wg sync.WaitGroup
+		for i, d := range group {
+			wg.Go(func() {
+				if err := d.Health(ctx); err != nil {
+					errs[i] = fmt.Errorf("%s unhealthy after reset: %w", d.Info().Name, err)
+				}
+			})
 		}
-		return nil
+		wg.Wait()
+		return errors.Join(errs...)
 	})
 }
 
