@@ -32,6 +32,7 @@ until it changes status.
 | A20 | The host reports a driver and a kernel version (`emulator init --driver --kernel`, 580.159.03 and 6.12.94 by default), and gpuzap's gates read them as vendors/nvidia does. | docs | vendors/nvidia N14 |
 | A21 | `nvidia_drm` loaded with `modeset=Y` (`emulator module load nvidia_drm modeset=Y`) holds every GPU, and a reset refuses with `In use by another client` while it does, on a driver before 595.44.02. gpuzap may unload it and load it again; it loads only what it unloaded. | docs | vendors/nvidia N9, N14, N15 |
 | A22 | The last uncordon brings back what started without a cordoned GPU. `nvidia-persistenced` opens an uncordoned GPU when asked (`nvidia-smi --persistence-mode=1`), without a restart. A pod container held with `emulator hold --skips-cordoned` starts on the GPUs it can open when the kubelet restarts it under a cordon, the other answer to A15's open question, and gpuzap restarts it once no GPU is cordoned. | docs | A10, vendors/nvidia N16; A15 |
+| A23 | The health query opens the GPU, so on a cordoned GPU it fails with `No devices were found` unless gpuzap runs it exempt from the cordon. | tested | vendors/nvidia N6 |
 
 ## Not emulated
 

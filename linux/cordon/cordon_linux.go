@@ -195,7 +195,8 @@ func moveTo(dir string) error {
 }
 
 // lock takes an flock on the pin directory, so two processes never load,
-// change and unload the pinned program at the same time.
+// change and unload the pinned program at the same time. The directory stays
+// once empty: removed, a run waiting on it and a new one would lock two.
 func (c Cordoner) lock(create bool) (func(), error) {
 	if create {
 		if err := os.MkdirAll(c.pinDir(), 0o700); err != nil {

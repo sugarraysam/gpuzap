@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -49,25 +50,35 @@ func newGet(o *options) *cobra.Command {
 	return cmd
 }
 
-func getGPUs(cmd *cobra.Command, h drain.Helper) error {
+func getGPUs(cmd *cobra.Command, h drain.Helper) (err error) {
 	ctx := cmd.Context()
 	devices, err := h.Host.Devices(ctx)
 	if err != nil {
 		return err
 	}
+	cordoned := make([]bool, len(devices))
+	for i, d := range devices {
+		if cordoned[i], err = h.Host.Cordoned(ctx, d.Info().File); err != nil {
+			return err
+		}
+	}
+	// The health check opens the device, which the cordon would refuse.
+	if slices.Contains(cordoned, true) {
+		release, err := h.Host.Exempt(ctx)
+		if err != nil {
+			return fmt.Errorf("exempt gpuzap from the cordon: %w", err)
+		}
+		defer func() { err = errors.Join(err, release()) }()
+	}
 	return table(cmd.OutOrStdout(), func(w io.Writer) error {
 		fmt.Fprintln(w, "NAME\tSTATUS\tMODEL\tPCI ADDRESS\tRESET GROUP")
-		for _, d := range devices {
+		for i, d := range devices {
 			info := d.Info()
 			status := "Ready"
 			if err := d.Health(ctx); err != nil {
 				status = "NotReady(" + err.Error() + ")"
 			}
-			cordoned, err := h.Host.Cordoned(ctx, info.File)
-			if err != nil {
-				return err
-			}
-			if cordoned {
+			if cordoned[i] {
 				status += ",Cordoned"
 			}
 			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", info.Name, status, info.Model, info.PCIAddress, info.ResetGroup)

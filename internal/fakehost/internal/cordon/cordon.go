@@ -37,7 +37,16 @@ func (c Cordoner) Cordoned(_ context.Context, f gpu.DeviceFile) (ok bool, err er
 	return ok, err
 }
 
-// Exempt does nothing: the emulated reset never opens the device file.
-func (Cordoner) Exempt(context.Context) (func() error, error) {
-	return func() error { return nil }, nil
+func (c Cordoner) Exempt(context.Context) (func() error, error) {
+	err := c.Store.Update(func(s *machine.State) error {
+		s.SelfExempt++
+		return nil
+	})
+	release := func() error {
+		return c.Store.Update(func(s *machine.State) error {
+			s.SelfExempt = max(s.SelfExempt-1, 0)
+			return nil
+		})
+	}
+	return release, err
 }

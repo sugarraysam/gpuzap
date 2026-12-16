@@ -55,6 +55,11 @@ for dir in /proc/driver/nvidia/gpus/*; do
 		echo "Enabled persistence mode for GPU $bdf."
 		;;
 	uuid)
+		# Like the real one, it opens the GPU, which a cordon refuses (E19).
+		if ! : 2>/dev/null </dev/nvidia"$minor"; then
+			echo "No devices were found" >&2
+			exit 6
+		fi
 		if [ "$(cat "/proc/fake_nvidia/$minor/health")" != ok ]; then
 			echo "Unable to determine the device handle for GPU $bdf: Unknown Error" >&2
 			exit 15
