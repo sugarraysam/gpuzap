@@ -77,13 +77,13 @@ func TestDrainUnloadsModules(t *testing.T) {
 	}{
 		{
 			name:       "the drain unloads it, the uncordon loads it",
-			wantOut:    "unloading kernel module nvidia_drm\n",
+			wantOut:    `msg="unloading kernel module" module=nvidia_drm` + "\n",
 			wantLoaded: [3]bool{false, true, true},
 		},
 		{
 			name:       "it stays out while another GPU is drained",
 			also:       "gpu5",
-			wantOut:    "unloading kernel module nvidia_drm\n",
+			wantOut:    `msg="unloading kernel module" module=nvidia_drm` + "\n",
 			wantLoaded: [3]bool{false, false, true},
 		},
 		{
@@ -207,14 +207,14 @@ func TestUncordonBringsBackWhatStartedUnderACordon(t *testing.T) {
 			name:     "the last uncordon restarts a pod that started without the cordoned GPU",
 			setup:    []func(*emulator, drain.Helper){held(true, "gpu0", "gpu1"), drained("gpu1")},
 			uncordon: "gpu1",
-			wantOut:  "restarting pod ml/trainer-0 container trainer so it opens every GPU\n",
+			wantOut:  `msg="restarting pod so it opens every GPU" pod=ml/trainer-0 container=trainer` + "\n",
 			wantHeld: map[string]string{"gpu0": "python", "gpu1": "python"},
 		},
 		{
 			name:       "a pod in back-off starts with every GPU, is not restarted and is named",
 			setup:      []func(*emulator, drain.Helper){held(false, "gpu0", "gpu1"), drained("gpu1")},
 			uncordon:   "gpu1",
-			wantOut:    "pod ml/trainer-0 container trainer is in the kubelet's crash-loop back-off",
+			wantOut:    `msg="pod in the kubelet's crash-loop back-off; it starts with every GPU when that ends`,
 			wantNotOut: "restarting",
 			wantHeld:   map[string]string{"gpu1": "python"},
 		},
@@ -228,14 +228,14 @@ func TestUncordonBringsBackWhatStartedUnderACordon(t *testing.T) {
 			name:     "persistenced started under a cordon opens the GPU again",
 			setup:    []func(*emulator, drain.Helper){persistencedRestarted},
 			uncordon: "gpu2",
-			wantOut:  "asking nvidia-persistenced.service to open gpu2 again\n",
+			wantOut:  `msg="asking the vendor's daemons to open the GPU again" gpu=gpu2 daemons=[nvidia-persistenced.service]` + "\n",
 			wantHeld: map[string]string{"gpu2": "nvidia-persistenced"},
 		},
 		{
 			name:     "persistenced that lost every GPU to a reset under a full cordon opens them again",
 			setup:    []func(*emulator, drain.Helper){resetAll},
 			uncordon: "all",
-			wantOut:  "asking the vendor's daemons to open gpu7 again\n",
+			wantOut:  `msg="asking the vendor's daemons to open the GPU again" gpu=gpu7` + "\n",
 			wantHeld: map[string]string{"gpu0": "nvidia-persistenced", "gpu7": "nvidia-persistenced"},
 		},
 	}

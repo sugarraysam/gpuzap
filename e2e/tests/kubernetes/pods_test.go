@@ -107,8 +107,8 @@ func TestPods(t *testing.T) {
 		gpu, other := restore(t)
 		trainerBefore, serverBefore := kube.Restarts(t, "ml", "app=trainer"), kube.Restarts(t, "ml", "app=server")
 		out := gpuzap.MustRun(t, "drain", gpu, "--evict-pods", "app=trainer")
-		require.Contains(t, out, "evicting pod ml/trainer-0 container trainer; the kubelet restarts it in place")
-		require.Contains(t, out, gpu+" drained")
+		require.Contains(t, out, `msg="evicting pod; the kubelet restarts it in place" pod=ml/trainer-0 container=trainer`)
+		require.Contains(t, out, "msg=drained gpu="+gpu)
 
 		require.EventuallyWithT(t, func(c *assert.CollectT) {
 			last := kube.Kubectl(t, "", "get", "pod", "--namespace", "ml", "trainer-0", "--output",

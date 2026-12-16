@@ -122,7 +122,7 @@ func TestOperatorLayout(t *testing.T) {
 			before[ds.name] = kube.Restarts(t, ds.namespace, "app="+ds.name)
 		}
 		out := gpuzap.MustRun(t, "drain", "gpu0", "--evict-pods", operatorSelector)
-		require.Contains(t, out, "gpu0 drained")
+		require.Contains(t, out, "msg=drained gpu=gpu0")
 		require.Equal(t, map[string]string{"nvidia-persistenced.service": "keep"}, gpuzap.Holders(t, "gpu0"))
 
 		require.EventuallyWithT(t, func(c *assert.CollectT) {

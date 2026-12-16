@@ -41,10 +41,10 @@ func (p Pods) Drain(ctx context.Context, holders []Holder, dryRun bool) error {
 		stopped = append(stopped, holder.Container)
 		name := PodName(*holder.Pod)
 		if dryRun {
-			p.Printf("evicting %s (dry run)\n", name)
+			p.Log.Info("evicting pod", append(podAttrs(*holder.Pod), "dry_run", true)...)
 			continue
 		}
-		p.Printf("evicting %s; the kubelet restarts it in place\n", name)
+		p.Log.Info("evicting pod; the kubelet restarts it in place", podAttrs(*holder.Pod)...)
 		grace := p.Grace(*holder.Pod)
 		wg.Go(func() {
 			if err := p.Host.StopContainer(ctx, holder.Container, grace); err != nil {
@@ -67,11 +67,11 @@ func (p Pods) Undrain(ctx context.Context, last bool) error {
 	restarted, err := p.Host.RestartPods(ctx)
 	for _, pod := range restarted {
 		if pod.Waiting {
-			p.Printf("%s is in the kubelet's crash-loop back-off; it starts with every GPU when that ends, "+
-				"5 minutes at most by default, or at once if the pod is deleted\n", PodName(pod))
+			p.Log.Info("pod in the kubelet's crash-loop back-off; it starts with every GPU when that ends, "+
+				"5 minutes at most by default, or at once if the pod is deleted", podAttrs(pod)...)
 			continue
 		}
-		p.Printf("restarting %s so it opens every GPU\n", PodName(pod))
+		p.Log.Info("restarting pod so it opens every GPU", podAttrs(pod)...)
 	}
 	if err != nil {
 		return fmt.Errorf("restart the pods a drain evicted: %w", err)

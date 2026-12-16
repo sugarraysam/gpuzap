@@ -2,9 +2,7 @@ package cli
 
 import (
 	"context"
-	"fmt"
-	"io"
-	"strings"
+	"log/slog"
 	"time"
 
 	"github.com/sugarraysam/gpuzap/drain"
@@ -14,26 +12,36 @@ import (
 // timings collects how long each phase of a drain or reset took.
 type timings struct {
 	start  time.Time
-	phases []string
+	phases []any
+	failed string
 }
 
 func timeRun(h *drain.Helper) *timings {
 	t := &timings{start: time.Now()}
 	h.Observer = drain.PhaseFunc(func(ctx context.Context, p drain.Phase, _ []gpu.Device) (context.Context, func(error)) {
 		start := time.Now()
+		h.Log.Debug("phase started", "phase", p)
 		return ctx, func(err error) {
-			s := string(p) + " " + time.Since(start).Round(time.Millisecond).String()
+			took := time.Since(start).Round(time.Millisecond)
+			t.phases = append(t.phases, slog.Duration(string(p), took))
 			if err != nil {
-				s += " (failed)"
+				t.failed = string(p)
+				h.Log.Debug("phase failed", "phase", p, "took", took, "err", err)
+				return
 			}
-			t.phases = append(t.phases, s)
+			h.Log.Debug("phase ended", "phase", p, "took", took)
 		}
 	})
 	return t
 }
 
-func (t *timings) print(w io.Writer) {
-	if len(t.phases) > 0 {
-		fmt.Fprintf(w, "took %s: %s\n", time.Since(t.start).Round(time.Millisecond), strings.Join(t.phases, ", "))
+func (t *timings) log(l *slog.Logger) {
+	if len(t.phases) == 0 {
+		return
 	}
+	attrs := []any{"total", time.Since(t.start).Round(time.Millisecond), slog.Group("phases", t.phases...)}
+	if t.failed != "" {
+		attrs = append(attrs, "failed", t.failed)
+	}
+	l.Info("took", attrs...)
 }

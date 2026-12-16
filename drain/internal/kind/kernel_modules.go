@@ -33,10 +33,10 @@ func (m KernelModules) Drain(ctx context.Context, holders []Holder, dryRun bool)
 		}
 		unloaded = append(unloaded, holder.Module)
 		if dryRun {
-			m.Printf("unloading kernel module %s (dry run)\n", holder.Module)
+			m.Log.Info("unloading kernel module", "module", holder.Module, "dry_run", true)
 			continue
 		}
-		m.Printf("unloading kernel module %s\n", holder.Module)
+		m.Log.Info("unloading kernel module", "module", holder.Module)
 		if err := m.Host.UnloadModule(ctx, holder.Module); err != nil {
 			return fmt.Errorf("unload %s: %w", holder.Module, err)
 		}

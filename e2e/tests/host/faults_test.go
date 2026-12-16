@@ -6,7 +6,6 @@ import (
 	"bufio"
 	"os"
 	"os/exec"
-	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -67,12 +66,12 @@ func TestCordonWaitsForTheHostLock(t *testing.T) {
 	require.Equal(t, "Ready", gpuzap.Status(t, "gpu0"))
 
 	cmd := exec.Command("gpuzap", "cordon", "gpu0")
-	stdout, err := cmd.StdoutPipe()
+	stderr, err := cmd.StderrPipe()
 	require.NoError(t, err)
 	require.NoError(t, cmd.Start())
-	line, err := bufio.NewReader(stdout).ReadString('\n')
+	line, err := bufio.NewReader(stderr).ReadString('\n')
 	require.NoError(t, err)
-	require.True(t, strings.HasPrefix(line, "waiting for another gpuzap run"), line)
+	require.Contains(t, line, `msg="waiting for another gpuzap run`)
 	require.NoError(t, unix.Flock(int(lock.Fd()), unix.LOCK_UN))
 	require.NoError(t, cmd.Wait())
 	require.Equal(t, "Ready,Cordoned", gpuzap.Status(t, "gpu0"))

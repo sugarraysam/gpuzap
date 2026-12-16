@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"log/slog"
 	"maps"
 	"os"
 	"slices"
@@ -24,6 +25,7 @@ import (
 type options struct {
 	vendor      string
 	lockTimeout time.Duration
+	logLevel    slog.Level
 	// extraVendors are vendors only a development build has.
 	extraVendors map[string]func() gpu.Host
 }
@@ -42,6 +44,8 @@ func New(version string) *cobra.Command {
 		"GPU vendor: auto (the loaded driver's), "+strings.Join(o.vendors(), ", ")+" ($GPUZAP_VENDOR)")
 	root.PersistentFlags().DurationVar(&o.lockTimeout, "lock-timeout", 0,
 		"how long cordon, uncordon, drain and reset wait for another gpuzap run to finish; 0 waits forever")
+	root.PersistentFlags().TextVar(&o.logLevel, "log-level", slog.LevelInfo,
+		"what gpuzap logs to stderr: debug, info, warn or error. Results, such as get's tables, go to stdout")
 	root.AddCommand(
 		newGet(o),
 		newCordon(o), newUncordon(o), newDrain(o), newReset(o),
@@ -97,7 +101,11 @@ func detectVendor(root fs.FS) (string, error) {
 
 func (o *options) helper(cmd *cobra.Command, timeout time.Duration) (drain.Helper, error) {
 	host, err := o.host()
-	return drain.Helper{Host: host, Out: cmd.OutOrStdout(), Timeout: timeout, LockTimeout: o.lockTimeout}, err
+	return drain.Helper{Host: host, Log: o.logger(cmd), Timeout: timeout, LockTimeout: o.lockTimeout}, err
+}
+
+func (o *options) logger(cmd *cobra.Command) *slog.Logger {
+	return slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: o.logLevel}))
 }
 
 func selectGPUs(ctx context.Context, host gpu.Host, args []string) ([]gpu.Device, error) {

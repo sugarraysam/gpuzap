@@ -24,8 +24,9 @@ func onGPUs(o *options, cmd *cobra.Command, args []string, r run, op gpuOp) erro
 	if err != nil {
 		return err
 	}
+	t := timeRun(&h)
 	if r.timed {
-		defer timeRun(&h).print(cmd.OutOrStdout())
+		defer t.log(h.Log)
 	}
 	selected := func(h drain.Helper) error {
 		gpus, err := selectGPUs(cmd.Context(), h.Host, args)
