@@ -11,17 +11,33 @@ import (
 
 type gpuOp func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error
 
-// onGPUs selects the GPUs args name and runs op on them.
-func onGPUs(o *options, cmd *cobra.Command, args []string, timeout time.Duration, op gpuOp) error {
-	h, err := o.helper(cmd, timeout)
+type run struct {
+	timeout time.Duration
+	// dryRun selects the GPUs without the host lock, and changes nothing.
+	dryRun bool
+	timed  bool
+}
+
+// onGPUs takes the host lock, selects the GPUs args name and runs op on them.
+func onGPUs(o *options, cmd *cobra.Command, args []string, r run, op gpuOp) error {
+	h, err := o.helper(cmd, r.timeout)
 	if err != nil {
 		return err
 	}
-	gpus, err := selectGPUs(cmd.Context(), h.Host, args)
-	if err != nil {
-		return err
+	if r.timed {
+		defer timeRun(&h).print(cmd.OutOrStdout())
 	}
-	return op(cmd, h, gpus)
+	selected := func(h drain.Helper) error {
+		gpus, err := selectGPUs(cmd.Context(), h.Host, args)
+		if err != nil {
+			return err
+		}
+		return op(cmd, h, gpus)
+	}
+	if r.dryRun {
+		return selected(h)
+	}
+	return h.WithLock(cmd.Context(), selected)
 }
 
 func newCordon(o *options) *cobra.Command {
@@ -29,7 +45,7 @@ func newCordon(o *options) *cobra.Command {
 		Use:   "cordon GPU... | all",
 		Short: "Stop new processes from opening the GPUs; running ones keep them",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return onGPUs(o, cmd, args, 0, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+			return onGPUs(o, cmd, args, run{}, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
 				return h.Cordon(cmd.Context(), gpus)
 			})
 		},
@@ -41,7 +57,7 @@ func newUncordon(o *options) *cobra.Command {
 		Use:   "uncordon GPU... | all",
 		Short: "Reopen the GPUs and restart the units drain stopped",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return onGPUs(o, cmd, args, 0, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+			return onGPUs(o, cmd, args, run{}, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
 				return h.Uncordon(cmd.Context(), gpus)
 			})
 		},
@@ -61,9 +77,8 @@ func newDrain(o *options) *cobra.Command {
   gpuzap drain gpu3 --evict-pods app=trainer # refuse if another pod holds gpu3
   gpuzap drain gpu3 --keep-pods app=probe    # leave the probe running`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return onGPUs(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
+			return onGPUs(o, cmd, args, run{timeout: timeout, dryRun: dryRun, timed: true}, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
 				pods.apply(&h)
-				defer timeRun(&h).print(cmd.OutOrStdout())
 				return h.Drain(cmd.Context(), gpus, dryRun)
 			})
 		},
@@ -85,8 +100,7 @@ refuses and changes nothing. The GPUs stay cordoned, so a failed reset never
 reopens a broken GPU: uncordon them once you are done.`,
 		Example: "  gpuzap drain gpu3 && gpuzap reset gpu3 && gpuzap uncordon gpu3",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return onGPUs(o, cmd, args, 0, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
-				defer timeRun(&h).print(cmd.OutOrStdout())
+			return onGPUs(o, cmd, args, run{dryRun: dryRun, timed: true}, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
 				return h.Reset(cmd.Context(), gpus, dryRun)
 			})
 		},
