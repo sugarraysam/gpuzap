@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -68,12 +69,18 @@ func getGPUs(cmd *cobra.Command, h drain.Helper) (err error) {
 		}
 		defer func() { err = errors.Join(err, release()) }()
 	}
+	health := make([]error, len(devices))
+	var wg sync.WaitGroup
+	for i, d := range devices {
+		wg.Go(func() { health[i] = d.Health(ctx) })
+	}
+	wg.Wait()
 	return table(cmd.OutOrStdout(), func(w io.Writer) error {
 		fmt.Fprintln(w, "NAME\tSTATUS\tMODEL\tPCI ADDRESS\tRESET GROUP")
 		for i, d := range devices {
 			info := d.Info()
 			status := "Ready"
-			if err := d.Health(ctx); err != nil {
+			if err := health[i]; err != nil {
 				status = "NotReady(" + err.Error() + ")"
 			}
 			if cordoned[i] {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -710,6 +711,70 @@ func TestObserver(t *testing.T) {
 			err := tt.op(h, t.Context(), e.gpus("gpu3"))
 			require.Equal(t, tt.workload, err != nil, "%v", err)
 			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+// together is a host whose health checks finish only once every GPU's has
+// started, so checking them one at a time times out.
+type together struct {
+	fakehost.Host
+	started *sync.WaitGroup
+}
+
+func (h together) Devices(ctx context.Context) ([]gpu.Device, error) {
+	all, err := h.Host.Devices(ctx)
+	for i, d := range all {
+		all[i] = togetherDevice{Device: d, started: h.started}
+	}
+	return all, err
+}
+
+type togetherDevice struct {
+	gpu.Device
+	started *sync.WaitGroup
+}
+
+func (d togetherDevice) Health(ctx context.Context) error {
+	d.started.Done()
+	done := make(chan struct{})
+	go func() { d.started.Wait(); close(done) }()
+	select {
+	case <-done:
+		return d.Device.Health(ctx)
+	case <-time.After(5 * time.Second):
+		return errors.New("checked alone")
+	}
+}
+
+func TestResetChecksEveryGPUAtOnce(t *testing.T) {
+	tests := []struct {
+		name    string
+		broken  []string
+		wantErr []string
+	}{
+		{name: "healthy"},
+		{name: "every unhealthy GPU is named", broken: []string{"gpu2", "gpu5"}, wantErr: []string{"gpu2 unhealthy after reset", "gpu5 unhealthy after reset"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := newEmulator(t)
+			started := &sync.WaitGroup{}
+			started.Add(8)
+			e.view = together{Host: e.host, started: started}
+			for _, name := range tt.broken {
+				require.NoError(t, e.host.Inject(e.gpus(name)[0], fakehost.Fault{Broken: true}))
+			}
+			require.NoError(t, e.helper().Drain(t.Context(), e.gpus("all"), false))
+
+			err := e.helper().Reset(t.Context(), e.gpus("all"), false)
+			if tt.wantErr == nil {
+				require.NoError(t, err)
+				return
+			}
+			for _, want := range tt.wantErr {
+				require.ErrorContains(t, err, want)
+			}
 		})
 	}
 }
