@@ -15,6 +15,7 @@ import (
 
 	"k8s.io/apimachinery/pkg/labels"
 
+	"github.com/sugarraysam/gpuzap/drain/internal/kind"
 	"github.com/sugarraysam/gpuzap/gpu"
 )
 
@@ -135,29 +136,6 @@ const (
 	Evict Action = "evict"
 	Block Action = "block"
 )
-
-// Classify says what a drain does with a holder: vendor daemons stay, evictable
-// units and the pods Pods evicts stop, and anything else blocks the drain.
-func (h Helper) Classify(holder gpu.Holder) Action {
-	policy := h.Host.HolderPolicy()
-	if slices.ContainsFunc(policy.KeepCommands, func(name string) bool { return sameCommand(holder.Command, name) }) {
-		return Keep
-	}
-	if holder.Pod != nil {
-		return h.Pods.classify(*holder.Pod)
-	}
-	if holder.Unit != "" && slices.Contains(policy.StopUnits, holder.Unit) {
-		return Evict
-	}
-	return Block
-}
-
-// sameCommand allows for the kernel truncating comm to 15 bytes.
-func sameCommand(comm, name string) bool {
-	return comm == name || len(comm) == commLen && strings.HasPrefix(name, comm)
-}
-
-const commLen = 15
 
 // BlockedError lists the holders a drain refuses to touch. The GPUs stay cordoned.
 type BlockedError struct {
@@ -296,18 +274,13 @@ func (h Helper) uncordon(ctx context.Context, devices []gpu.Device) error {
 			}
 			h.printf("%s uncordoned\n", info.Name)
 		}
-		return h.startUnits(ctx)
-	})
-}
-
-// startUnits restarts what a drain evicted. The units skip cordoned devices.
-func (h Helper) startUnits(ctx context.Context) error {
-	for _, unit := range h.Host.HolderPolicy().StopUnits {
-		if err := h.Host.StartUnit(ctx, unit); err != nil {
-			return fmt.Errorf("start %s: %w", unit, err)
+		for _, k := range kind.All(h.env()) {
+			if err := k.Undrain(ctx); err != nil {
+				return err
+			}
 		}
-	}
-	return nil
+		return nil
+	})
 }
 
 // Drain cordons the devices, stops the evictable units holding them and waits
@@ -330,49 +303,28 @@ func (h Helper) drain(ctx context.Context, devices []gpu.Device) error {
 	return h.phase(ctx, PhaseDrain, devices, func(ctx context.Context) error { return h.evict(ctx, devices, false) })
 }
 
-// evict stops workloads before units, so monitoring daemons stop last.
+// evict releases each kind of holder in turn, then waits for them to let go.
 func (h Helper) evict(ctx context.Context, devices []gpu.Device, dryRun bool) error {
-	holders, err := h.Host.Holders(ctx, files(devices))
+	c, err := h.holders(ctx, devices)
 	if err != nil {
 		return err
 	}
-	var (
-		blocked, units []string
-		pods           []gpu.Holder
-	)
-	kept := keptContainers(h, holders)
-	for _, holder := range holders {
-		switch h.Classify(holder) {
-		case Block:
-			blocked = append(blocked, describe(devices, holder))
-		case Evict:
-			switch {
-			case holder.Pod != nil && kept[holder.Container] != "":
-				blocked = append(blocked, describe(devices, holder)+", which shares its container with "+kept[holder.Container])
-			case holder.Pod != nil:
-				if !slices.ContainsFunc(pods, func(p gpu.Holder) bool { return p.Container == holder.Container }) {
-					pods = append(pods, holder)
-				}
-			case !slices.Contains(units, holder.Unit):
-				units = append(units, holder.Unit)
-			}
-		case Keep:
+	var blocked []string
+	kept := keptContainers(c.holders)
+	for _, holder := range c.holders {
+		switch {
+		case holder.Action == kind.Block:
+			blocked = append(blocked, describe(devices, holder.Holder))
+		case holder.Action == kind.Evict && holder.Container != "" && kept[holder.Container] != "":
+			blocked = append(blocked, describe(devices, holder.Holder)+", which shares its container with "+kept[holder.Container])
 		}
 	}
 	if len(blocked) > 0 {
 		return &BlockedError{Holders: blocked}
 	}
-	if err := h.stopContainers(ctx, pods, dryRun); err != nil {
-		return err
-	}
-	for _, unit := range units {
-		if dryRun {
-			h.printf("evicting unit %s (dry run)\n", unit)
-			continue
-		}
-		h.printf("evicting unit %s\n", unit)
-		if err := h.Host.StopUnit(ctx, unit); err != nil {
-			return fmt.Errorf("stop %s: %w", unit, err)
+	for _, k := range c.kinds {
+		if err := k.Drain(ctx, kind.Of(c.holders, k), dryRun); err != nil {
+			return err
 		}
 	}
 	if dryRun {
@@ -387,45 +339,15 @@ func (h Helper) evict(ctx context.Context, devices []gpu.Device, dryRun bool) er
 	return nil
 }
 
-func (h Helper) stopContainers(ctx context.Context, pods []gpu.Holder, dryRun bool) error {
-	var (
-		wg   sync.WaitGroup
-		mu   sync.Mutex
-		errs []error
-	)
-	for _, holder := range pods {
-		name := podName(*holder.Pod)
-		if dryRun {
-			h.printf("evicting %s (dry run)\n", name)
-			continue
-		}
-		h.printf("evicting %s; the kubelet restarts it in place\n", name)
-		grace := cmp.Or(h.GracePeriod, holder.Pod.GracePeriod, DefaultGracePeriod)
-		wg.Go(func() {
-			if err := h.Host.StopContainer(ctx, holder.Container, grace); err != nil {
-				mu.Lock()
-				errs = append(errs, fmt.Errorf("stop %s: %w", name, err))
-				mu.Unlock()
-			}
-		})
-	}
-	wg.Wait()
-	return errors.Join(errs...)
-}
-
 // keptContainers: stopping a driver container unloads the driver for every GPU (fakehost ASSUMPTIONS.md A17).
-func keptContainers(h Helper, holders []gpu.Holder) map[string]string {
+func keptContainers(holders []kind.Holder) map[string]string {
 	kept := map[string]string{}
 	for _, holder := range holders {
-		if holder.Container != "" && h.Classify(holder) == Keep {
+		if holder.Container != "" && holder.Action == kind.Keep {
 			kept[holder.Container] = holder.Command
 		}
 	}
 	return kept
-}
-
-func podName(p gpu.Pod) string {
-	return "pod " + p.Namespace + "/" + p.Name + " container " + p.Container
 }
 
 // Reset resets the devices and checks their health. Each device must be
@@ -481,13 +403,13 @@ func (h Helper) ready(ctx context.Context, devices []gpu.Device) error {
 			problems = append(problems, d.Info().Name+" is not cordoned")
 		}
 	}
-	holders, err := h.Host.Holders(ctx, files(devices))
+	c, err := h.holders(ctx, devices)
 	if err != nil {
 		return err
 	}
-	for _, holder := range holders {
-		if h.Classify(holder) != Keep {
-			problems = append(problems, describe(devices, holder))
+	for _, holder := range c.holders {
+		if holder.Action != kind.Keep {
+			problems = append(problems, describe(devices, holder.Holder))
 		}
 	}
 	if len(problems) > 0 {
@@ -542,14 +464,14 @@ func (h Helper) waitReleased(ctx context.Context, devices []gpu.Device) error {
 	wait, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	for {
-		holders, err := h.Host.Holders(wait, files(devices))
+		c, err := h.holders(wait, devices)
 		if err != nil {
 			return err
 		}
 		var left []string
-		for _, holder := range holders {
-			if h.Classify(holder) != Keep {
-				left = append(left, describe(devices, holder))
+		for _, holder := range c.holders {
+			if holder.Action != kind.Keep {
+				left = append(left, describe(devices, holder.Holder))
 			}
 		}
 		if len(left) == 0 {
@@ -610,12 +532,19 @@ func describe(devices []gpu.Device, holder gpu.Holder) string {
 			name = d.Info().Name
 		}
 	}
+	if holder.Module != "" {
+		s := name + " held by kernel module " + holder.Module
+		if holder.Note != "" {
+			s += " (" + holder.Note + ")"
+		}
+		return s
+	}
 	s := fmt.Sprintf("%s held by pid %d (%s)", name, holder.PID, holder.Command)
 	switch {
 	case holder.Unit != "":
 		s += " in unit " + holder.Unit
 	case holder.Pod != nil:
-		s += " in " + podName(*holder.Pod)
+		s += " in " + kind.PodName(*holder.Pod)
 	case holder.Container != "":
 		s += " in container " + ShortID(holder.Container)
 	}

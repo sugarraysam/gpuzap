@@ -29,6 +29,8 @@ type Host struct {
 	// Kernel is the running kernel's release, as uname -r prints it.
 	Kernel string
 	Driver gpu.DriverReader
+	// Modules finds the kernel modules holding devices; nil when the vendor knows none.
+	Modules gpu.HolderFinder
 }
 
 // Vendor is what a GPU vendor brings to a Host: its devices and its driver.
@@ -56,13 +58,21 @@ func (h Host) Inspect(ctx context.Context) (gpu.HostInfo, error) {
 
 func (h Host) HolderPolicy() gpu.HolderPolicy { return h.Policy }
 
-// Holders finds the processes holding files, and the pod of each one in a container.
+// Holders finds the processes holding files, the pod of each one in a
+// container, and the kernel modules holding them.
 func (h Host) Holders(ctx context.Context, files []gpu.DeviceFile) ([]gpu.Holder, error) {
 	found, err := h.Finder.Holders(ctx, files)
 	if err != nil {
 		return nil, err
 	}
-	return found, containers.Resolve(ctx, h.Containers, found)
+	if err := containers.Resolve(ctx, h.Containers, found); err != nil {
+		return nil, err
+	}
+	if h.Modules == nil {
+		return found, nil
+	}
+	modules, err := h.Modules.Holders(ctx, files)
+	return append(found, modules...), err
 }
 
 func (h Host) StopContainer(ctx context.Context, id string, grace time.Duration) error {
