@@ -71,6 +71,8 @@ func TestPodScenario(t *testing.T) {
 		{args: "drain gpu3 --evict-pods app=inference", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer"},
 		{args: "drain gpu3 --evict-pods app=(", wantErr: "--evict-pods"},
 		{args: "get holders gpu3 --keep-pods app=(", wantErr: "--keep-pods"},
+		{args: "drain gpu3 --evict-pods --unload-modules", wantErr: `invalid argument "--unload-modules" for "--evict-pods" flag`},
+		{args: "get holders gpu3 --keep-pods -v", wantErr: `invalid argument "-v" for "--keep-pods" flag`},
 		{args: "uncordon gpu3", want: []string{"gpu3 uncordoned"}},
 		{args: "drain gpu3", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer"},
 		{args: "uncordon gpu3"},

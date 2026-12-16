@@ -62,9 +62,7 @@ func newDrain(o *options) *cobra.Command {
   gpuzap drain gpu3 --keep-pods app=probe    # leave the probe running`,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return onGPUs(o, cmd, args, timeout, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
-				if err := pods.apply(&h); err != nil {
-					return err
-				}
+				pods.apply(&h)
 				defer timeRun(&h).print(cmd.OutOrStdout())
 				return h.Drain(cmd.Context(), gpus, dryRun)
 			})
