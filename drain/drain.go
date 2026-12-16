@@ -56,6 +56,8 @@ type Helper struct {
 	// HolderPolicy.UnloadModules that hold the GPUs; the last undrain loads
 	// them again. While one is out, it is out for every GPU of the host.
 	UnloadModules bool
+
+	held bool
 }
 
 // ErrPartialResetGroup is the error Reset returns when a device given shares
@@ -152,7 +154,21 @@ func (e *BlockedError) Error() string {
 
 // Cordon, Uncordon, Drain and Reset each hold the host lock while they run,
 // so a second run waits for the first.
+// WithLock takes the host lock and runs op with a Helper that holds it, so op
+// lists the devices only once no other run is mid-reset: a GPU being reset
+// is missing from the driver's list, or fails to read (vendors/nvidia
+// ASSUMPTIONS.md N4).
+func (h Helper) WithLock(ctx context.Context, op func(Helper) error) error {
+	return h.locked(ctx, func() error {
+		h.held = true
+		return op(h)
+	})
+}
+
 func (h Helper) locked(ctx context.Context, op func() error) error {
+	if h.held {
+		return op()
+	}
 	var unlock func() error
 	err := h.phase(ctx, PhaseLock, nil, func(ctx context.Context) (err error) {
 		unlock, err = h.lock(ctx)

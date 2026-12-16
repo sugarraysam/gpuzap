@@ -778,3 +778,18 @@ func TestResetChecksEveryGPUAtOnce(t *testing.T) {
 		})
 	}
 }
+
+func TestWithLockRunsHoldingTheLock(t *testing.T) {
+	e := newEmulator(t)
+	h := e.helper()
+	h.LockTimeout = 300 * time.Millisecond
+	err := h.WithLock(t.Context(), func(h drain.Helper) error {
+		ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+		defer cancel()
+		_, err := e.host.Lock(ctx)
+		require.ErrorIs(t, err, context.DeadlineExceeded, "another run waits")
+		return h.Cordon(t.Context(), e.gpus("gpu1"))
+	})
+	require.NoError(t, err, "the helper does not wait for its own lock")
+	require.Equal(t, []string{"/dev/nvidia1"}, e.cordoned())
+}

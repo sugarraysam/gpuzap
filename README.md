@@ -153,6 +153,9 @@ They are leased and lapse within 15 seconds, but the units it stopped stay
 stopped: `gpuzap uncordon all` starts them again, and so does a reboot.
 `uncordon` never starts a unit gpuzap did not stop.
 
+A reset killed outright leaves its `nvidia-smi` running to the end of the
+reset. It inherited the host lock, so the next run waits for it.
+
 ## What gpuzap leaves on the host
 
 | Path | Holds |
