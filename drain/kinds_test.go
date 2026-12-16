@@ -3,6 +3,7 @@ package drain_test
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -176,6 +177,11 @@ func TestUncordonBringsBackWhatStartedUnderACordon(t *testing.T) {
 		require.NoError(e.t, e.host.SetUnit(fakehost.Persistenced, false))
 		require.NoError(e.t, e.host.SetUnit(fakehost.Persistenced, true))
 	}
+	resetAll := func(e *emulator, h drain.Helper) {
+		require.NoError(e.t, h.Drain(e.t.Context(), e.gpus("all"), false))
+		require.NoError(e.t, h.Reset(e.t.Context(), e.gpus("all"), false))
+		require.Empty(e.t, slices.DeleteFunc(e.holding("gpu0"), func(c string) bool { return c != "nvidia-persistenced" }))
+	}
 	tests := []struct {
 		name        string
 		setup       []func(*emulator, drain.Helper)
@@ -223,6 +229,13 @@ func TestUncordonBringsBackWhatStartedUnderACordon(t *testing.T) {
 			uncordon: "gpu2",
 			wantOut:  "asking nvidia-persistenced.service to open gpu2 again\n",
 			wantHeld: map[string]string{"gpu2": "nvidia-persistenced"},
+		},
+		{
+			name:     "persistenced that lost every GPU to a reset under a full cordon opens them again",
+			setup:    []func(*emulator, drain.Helper){resetAll},
+			uncordon: "all",
+			wantOut:  "asking the vendor's daemons to open gpu7 again\n",
+			wantHeld: map[string]string{"gpu0": "nvidia-persistenced", "gpu7": "nvidia-persistenced"},
 		},
 	}
 	for _, tt := range tests {

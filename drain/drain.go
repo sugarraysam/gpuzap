@@ -294,9 +294,9 @@ func (h Helper) uncordon(ctx context.Context, devices []gpu.Device) error {
 	})
 }
 
-// reattach asks the vendor's daemons that hold other GPUs but not an
-// uncordoned one to open it, rather than restart them (vendors/nvidia
-// ASSUMPTIONS.md N16).
+// reattach asks the vendor's daemons to open each uncordoned device none of
+// them holds (vendors/nvidia ASSUMPTIONS.md N16); after a reset under a full
+// cordon they hold none (N10), so the vendor says whether one runs.
 func (h Helper) reattach(ctx context.Context, devices []gpu.Device) error {
 	all, err := h.Host.Devices(ctx)
 	if err != nil {
@@ -312,16 +312,27 @@ func (h Helper) reattach(ctx context.Context, devices []gpu.Device) error {
 			continue
 		}
 		info := d.Info()
-		missing := h.detached(holders, info.File.Path)
-		if len(missing) == 0 {
+		if h.vendorHolds(holders, info.File.Path) {
 			continue
 		}
-		h.printf("asking %s to open %s again\n", strings.Join(missing, ", "), info.Name)
-		if err := r.Reattach(ctx); err != nil && !errors.Is(err, errors.ErrUnsupported) {
+		err := r.Reattach(ctx)
+		switch {
+		case errors.Is(err, errors.ErrUnsupported):
+		case err != nil:
 			h.printf("warning: %s: %v\n", info.Name, err)
+		default:
+			who := cmp.Or(strings.Join(h.detached(holders, info.File.Path), ", "), "the vendor's daemons")
+			h.printf("asking %s to open %s again\n", who, info.Name)
 		}
 	}
 	return nil
+}
+
+func (h Helper) vendorHolds(holders []gpu.Holder, path string) bool {
+	policy := h.Host.HolderPolicy()
+	return slices.ContainsFunc(holders, func(x gpu.Holder) bool {
+		return x.Path == path && x.PID > 0 && kind.VendorDaemon(policy, x)
+	})
 }
 
 // detached names, by unit since the kernel truncates a command, the vendor

@@ -40,7 +40,8 @@ type DeviceLister interface {
 
 // Reattacher is a Device whose vendor daemons that hold every device, such as
 // nvidia-persistenced, can be asked to open it again once it is uncordoned,
-// without a restart that would touch every device.
+// without a restart that would touch every device. Reattach returns an error
+// wrapping errors.ErrUnsupported when no such daemon runs.
 type Reattacher interface {
 	Reattach(ctx context.Context) error
 }
