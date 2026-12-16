@@ -59,8 +59,8 @@ gpuzap drain gpu3 && gpuzap reset gpu3 && gpuzap uncordon gpu3
 ```
 
 `all` stands for every GPU, and a GPU can be named by its name, UUID or PCI
-address. The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100, H200);
-it is not yet proven on hardware. A model gpuzap does not know is listed,
+address. The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100, H200),
+tried on HGX H100 and H200 hosts with driver 580 and Linux 6.12. A model gpuzap does not know is listed,
 cordoned and drained, but never reset.
 
 ## Kubernetes pods
@@ -97,6 +97,15 @@ stops only matching pods, and any other pod holding the GPU refuses the
 drain; `--keep-pods` leaves matching pods running, for a drain that does not
 reset. To move pods off a GPU for good, evict them through the API server
 instead.
+
+A device plugin restarted under the cordon advertises one GPU fewer, so the
+node's allocatable drops until the last uncordon. Take the node out of
+anything that acts on that, such as scheduling or health automation, before
+the drain.
+
+`get holders` finds a holder by the device number its file refers to. A pod
+that requests no GPU can still hold every one through device nodes of its
+own `/dev`, which `fuser /dev/nvidia0` does not see.
 
 ## Uncordon
 
@@ -149,9 +158,9 @@ stopped: `gpuzap uncordon all` starts them again, and so does a reboot.
 |---|---|
 | `/sys/fs/bpf/gpuzap` | The cordon program and its maps, pinned while a GPU is cordoned or a process exempt. The last uncordon unpins them and leaves the empty directory, which the runs lock to load and unload them. |
 | `/run/gpuzap/lock` | The host lock, an empty file. It stays: removed while a run waits on it, a new run would lock a new file beside it. |
-| `/run/gpuzap/stopped` | The units a drain stopped, until the last uncordon. |
-| `/run/gpuzap/evicted` | The pod containers a drain stopped, until the last uncordon. |
-| `/run/gpuzap/modules` | The kernel modules a drain unloaded, with their parameters, until the last uncordon. |
+| `/run/gpuzap/stopped` | The units a drain stopped, until the last uncordon, which leaves the empty directory. |
+| `/run/gpuzap/evicted` | The pod containers a drain stopped, until the last uncordon, which leaves the empty directory. |
+| `/run/gpuzap/modules` | The kernel modules a drain unloaded, with their parameters, until the last uncordon, which leaves the empty directory. |
 
 All of it is on bpffs or tmpfs, and a reboot clears it.
 
