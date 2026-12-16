@@ -118,9 +118,10 @@ GPU is cordoned:
 - the pod containers a drain stopped, which the kubelet restarted under the
   cordon, are stopped once more, so the kubelet starts them with every GPU.
   A pod in back-off is left to its next start;
-- `nvidia-persistenced` is not restarted, which would touch every GPU: when
-  it holds other GPUs and not an uncordoned one, every uncordon asks it to
-  open that one with `nvidia-smi --persistence-mode=1 -i <uuid>`.
+- `nvidia-persistenced` is not restarted, which would touch every GPU: while
+  it runs, every uncordon asks it to open each uncordoned GPU it does not
+  hold with `nvidia-smi --persistence-mode=1 -i <uuid>`, even when a reset
+  under a full cordon left it holding none.
 
 ## Kernel modules
 

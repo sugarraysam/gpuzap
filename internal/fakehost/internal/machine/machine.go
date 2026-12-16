@@ -292,10 +292,17 @@ func (s *State) Persist(index int) error {
 	if s.IsCordoned(path) {
 		return fmt.Errorf("open %s: %w", path, syscall.EBUSY)
 	}
+	running := false
 	for i := range s.Processes {
-		if p := &s.Processes[i]; p.Command == nvidia.ResetTolerates && !slices.Contains(p.Paths, path) {
-			p.Paths = append(p.Paths, path)
+		if p := &s.Processes[i]; p.Command == nvidia.ResetTolerates {
+			running = true
+			if !slices.Contains(p.Paths, path) {
+				p.Paths = append(p.Paths, path)
+			}
 		}
+	}
+	if !running {
+		return fmt.Errorf("%s is not running: %w", nvidia.ResetTolerates, errors.ErrUnsupported)
 	}
 	return nil
 }
