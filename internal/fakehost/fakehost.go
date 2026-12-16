@@ -128,6 +128,9 @@ type Process struct {
 	Unit      string
 	Container string
 	Pod       *gpu.Pod
+	// SkipsCordoned makes a pod's container, when the kubelet restarts it,
+	// start on the GPUs it can open instead of failing on a cordoned one.
+	SkipsCordoned bool
 }
 
 // Hold starts a process that keeps the given GPUs open.
@@ -139,6 +142,9 @@ func (h Host) Hold(p Process, gpus []gpu.Device) (pid int, err error) {
 	proc := machine.Process{Command: p.Command, Unit: p.Unit, Container: p.Container, Pod: p.Pod}
 	for _, d := range gpus {
 		proc.Paths = append(proc.Paths, d.Info().File.Path)
+	}
+	if p.SkipsCordoned {
+		proc.Allocated = proc.Paths
 	}
 	err = h.store.Update(func(s *machine.State) error {
 		pid, err = s.Open(proc)

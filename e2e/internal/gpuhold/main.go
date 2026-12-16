@@ -13,6 +13,7 @@ import (
 	"os/signal"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"syscall"
 
 	"github.com/coreos/go-systemd/v22/daemon"
@@ -21,7 +22,7 @@ import (
 
 // personas are the daemons gpu-hold stands in for, by command name.
 var personas = map[string][]string{
-	"nvidia-persistenced": {"-fork", "-pidfile", "/var/run/nvidia-persistenced/nvidia-persistenced.pid", "-skip-busy", "all"},
+	"nvidia-persistenced": {"-fork", "-pidfile", "/var/run/nvidia-persistenced/nvidia-persistenced.pid", "-skip-busy", "-rpc", "/var/run/nvidia-persistenced", "all"},
 	"nv-hostengine":       {"-skip-busy", "all"},
 	"nv-fabricmanager":    {"-fork", "-pidfile", "/var/run/nvidia-fabricmanager/nv-fabricmanager.pid"},
 }
@@ -45,6 +46,7 @@ func run() error {
 	pidFile := fs.String("pidfile", "", "with -fork, write the child's PID here")
 	mmap := fs.Bool("mmap", false, "map each device and close it, so only the mapping holds it")
 	skipBusy := fs.Bool("skip-busy", false, "skip a device whose open fails with EBUSY (cordoned)")
+	rpc := fs.String("rpc", "", "on SIGUSR1, open the device DIR/request names and write the result to DIR/ack")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -63,10 +65,36 @@ func run() error {
 		return err
 	}
 	fmt.Printf("holding %d of %d devices\n", held, len(paths))
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
-	<-sig
-	return nil
+	stop := make(chan os.Signal, 1)
+	signal.Notify(stop, syscall.SIGTERM, syscall.SIGINT)
+	request := make(chan os.Signal, 1)
+	if *rpc != "" {
+		signal.Notify(request, syscall.SIGUSR1)
+	}
+	for {
+		select {
+		case <-stop:
+			return nil
+		case <-request:
+			if err := answer(*rpc); err != nil {
+				fmt.Fprintln(os.Stderr, "gpu-hold:", err)
+			}
+		}
+	}
+}
+
+// answer opens the device nvidia-smi --persistence-mode=1 asks for and keeps
+// it open, as nvidia-persistenced does (e2e/ASSUMPTIONS.md E18).
+func answer(dir string) error {
+	req, err := os.ReadFile(filepath.Join(dir, "request"))
+	if err != nil {
+		return err
+	}
+	result := "ok"
+	if _, err := unix.Open(strings.TrimSpace(string(req)), unix.O_RDWR|unix.O_CLOEXEC, 0); err != nil {
+		result = err.Error()
+	}
+	return os.WriteFile(filepath.Join(dir, "ack"), []byte(result+"\n"), 0o644)
 }
 
 func expand(args []string) ([]string, error) {

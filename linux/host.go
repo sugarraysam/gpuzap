@@ -27,6 +27,7 @@ type Host struct {
 	lock.Locker
 	// Containers is nil on a host without Kubernetes.
 	Containers containers.Runtime
+	Evicted    containers.Evicted
 	Policy     gpu.HolderPolicy
 	// Kernel is the running kernel's release, as uname -r prints it.
 	Kernel string
@@ -83,5 +84,12 @@ func (h Host) StopContainer(ctx context.Context, id string, grace time.Duration)
 	if h.Containers == nil {
 		return errors.New("no Kubernetes container runtime on this host")
 	}
-	return h.Containers.StopContainer(ctx, id, grace)
+	return h.Evicted.Stop(ctx, h.Containers, id, grace)
+}
+
+func (h Host) RestartPods(ctx context.Context) ([]gpu.Pod, error) {
+	if h.Containers == nil {
+		return nil, nil
+	}
+	return h.Evicted.Restart(ctx, h.Containers)
 }

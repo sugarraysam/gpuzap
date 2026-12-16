@@ -36,7 +36,9 @@ type State struct {
 	Units        []Unit
 	Cordons      []Cordon
 	Modules      []Module `json:",omitempty"`
-	NextPID      int
+	// Evicted are the pod containers gpuzap stopped.
+	Evicted []gpu.Pod `json:",omitempty"`
+	NextPID int
 }
 
 // Module is a kernel module, loaded or not.
@@ -124,6 +126,9 @@ type Process struct {
 	Container string   `json:",omitempty"`
 	Pod       *gpu.Pod `json:",omitempty"`
 	Paths     []string
+	// Allocated are the GPUs of a container that starts on those it can open
+	// and skips the cordoned ones; nil for one that fails on them (A15, A22).
+	Allocated []string `json:",omitempty"`
 }
 
 type Unit struct {
@@ -239,19 +244,68 @@ func restartedID(id string) string {
 
 // restart starts a container, or parks it in back-off if it opens a cordoned GPU.
 func (s *State) restart(container []Process) {
-	if slices.ContainsFunc(container, func(p Process) bool { return slices.ContainsFunc(p.Paths, s.IsCordoned) }) {
+	if slices.ContainsFunc(container, func(p Process) bool { return p.Allocated == nil && slices.ContainsFunc(p.Paths, s.IsCordoned) }) {
 		s.CrashLooping = append(s.CrashLooping, container...)
 		return
 	}
 	for _, p := range container {
+		if p.Allocated != nil {
+			p.Paths = slices.DeleteFunc(slices.Clone(p.Allocated), s.IsCordoned)
+		}
 		_, _ = s.Open(p)
 	}
 }
 
-// RestartCrashLooping runs at uncordon; a real kubelet waits out its back-off (A15).
+func (s *State) Evict(id string) {
+	i := slices.IndexFunc(s.Processes, func(p Process) bool { return p.Container == id && p.Pod != nil })
+	if i < 0 {
+		return
+	}
+	pod := *s.Processes[i].Pod
+	if !slices.ContainsFunc(s.Evicted, func(e gpu.Pod) bool { return e.UID == pod.UID && e.Container == pod.Container }) {
+		s.Evicted = append(s.Evicted, pod)
+	}
+}
+
+// RestartEvicted stops the running container of each pod gpuzap evicted, so
+// the emulated kubelet starts it again, and forgets them all.
+func (s *State) RestartEvicted() []gpu.Pod {
+	var restarted []gpu.Pod
+	for _, pod := range s.Evicted {
+		i := slices.IndexFunc(s.Processes, func(p Process) bool {
+			return p.Pod != nil && p.Pod.UID == pod.UID && p.Pod.Container == pod.Container
+		})
+		if i >= 0 && s.StopContainer(s.Processes[i].Container) == nil {
+			restarted = append(restarted, pod)
+		}
+	}
+	s.Evicted = nil
+	return restarted
+}
+
+// Persist has nvidia-persistenced open the GPU, as nvidia-smi -pm 1 asks it
+// to (ASSUMPTIONS.md A22).
+func (s *State) Persist(index int) error {
+	path := s.GPUs[index].File().Path
+	if s.IsCordoned(path) {
+		return fmt.Errorf("open %s: %w", path, syscall.EBUSY)
+	}
+	for i := range s.Processes {
+		if p := &s.Processes[i]; p.Command == nvidia.ResetTolerates && !slices.Contains(p.Paths, path) {
+			p.Paths = append(p.Paths, path)
+		}
+	}
+	return nil
+}
+
+// RestartCrashLooping runs at uncordon; a real kubelet waits out its back-off
+// (A15). A pod in back-off has no container for gpuzap to restart.
 func (s *State) RestartCrashLooping() {
 	waiting := s.CrashLooping
 	s.CrashLooping = nil
+	s.Evicted = slices.DeleteFunc(s.Evicted, func(e gpu.Pod) bool {
+		return slices.ContainsFunc(waiting, func(p Process) bool { return p.Pod.UID == e.UID && p.Pod.Container == e.Container })
+	})
 	byContainer := map[string][]Process{}
 	var order []string
 	for _, p := range waiting {

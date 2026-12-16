@@ -58,4 +58,18 @@ func (p Pods) Drain(ctx context.Context, holders []Holder, dryRun bool) error {
 	return errors.Join(errs...)
 }
 
-func (Pods) Undrain(context.Context, bool) error { return nil }
+// Undrain restarts the containers a drain stopped once no GPU stays
+// cordoned: the kubelet restarted them under the cordon, without it.
+func (p Pods) Undrain(ctx context.Context, last bool) error {
+	if !last {
+		return nil
+	}
+	restarted, err := p.Host.RestartPods(ctx)
+	for _, pod := range restarted {
+		p.Printf("restarting %s so it opens every GPU\n", PodName(pod))
+	}
+	if err != nil {
+		return fmt.Errorf("restart the pods a drain evicted: %w", err)
+	}
+	return nil
+}

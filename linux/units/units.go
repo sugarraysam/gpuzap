@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 
 	"github.com/coreos/go-systemd/v22/dbus"
+	godbus "github.com/godbus/dbus/v5"
 )
 
 // DefaultDir is on tmpfs, so a reboot, which starts every unit anyway,
@@ -60,10 +61,20 @@ func (m Manager) StartUnit(ctx context.Context, name string) error {
 		return err
 	}
 	defer conn.Close()
+	// systemd refuses to start a unit that hit its start limit until its failed
+	// state is cleared; a unit it unloaded once stopped has none.
+	if err := conn.ResetFailedUnitContext(ctx, name); err != nil && !notLoaded(err) {
+		return fmt.Errorf("reset-failed %s: %w", name, err)
+	}
 	if err := run(ctx, conn, name, (*dbus.Conn).StartUnitContext); err != nil {
 		return err
 	}
 	return os.Remove(m.record(name))
+}
+
+func notLoaded(err error) bool {
+	var e godbus.Error
+	return errors.As(err, &e) && e.Name == "org.freedesktop.systemd1.NoSuchUnit"
 }
 
 type job func(c *dbus.Conn, ctx context.Context, name, mode string, ch chan<- string) (int, error)

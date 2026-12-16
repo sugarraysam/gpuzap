@@ -1,0 +1,96 @@
+package containers_test
+
+import (
+	"context"
+	"errors"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+
+	"github.com/sugarraysam/gpuzap/gpu"
+	"github.com/sugarraysam/gpuzap/linux/containers"
+)
+
+type stoppingRuntime struct {
+	pods    map[string]gpu.Pod
+	failing string
+	stopped map[string]time.Duration
+}
+
+func (r *stoppingRuntime) Pods(context.Context) (map[string]gpu.Pod, error) { return r.pods, nil }
+
+func (r *stoppingRuntime) StopContainer(_ context.Context, id string, grace time.Duration) error {
+	if id == r.failing {
+		return errors.New("runtime refused")
+	}
+	r.stopped[id] = grace
+	return nil
+}
+
+func TestEvicted(t *testing.T) {
+	trainer := gpu.Pod{Namespace: "ml", Name: "trainer-0", UID: "uid-1", Container: "trainer", Labels: map[string]string{"app": "x"}}
+	other := gpu.Pod{Namespace: "ml", Name: "other-0", UID: "uid-2", Container: "main"}
+	tests := []struct {
+		name         string
+		after        map[string]gpu.Pod // the running containers once the kubelet restarted them
+		failing      string
+		wantStopped  map[string]time.Duration
+		wantPods     []string
+		wantErr      string
+		wantRecorded bool
+	}{
+		{
+			name:        "the pod's next container is stopped with the drain's grace period",
+			after:       map[string]gpu.Pod{"c2": trainer, "o1": other},
+			wantStopped: map[string]time.Duration{"c2": 7 * time.Second},
+			wantPods:    []string{"trainer-0"},
+		},
+		{
+			name:        "a pod with no running container is only forgotten",
+			after:       map[string]gpu.Pod{"o1": other},
+			wantStopped: map[string]time.Duration{},
+		},
+		{
+			name:         "a stop the runtime refuses is kept for the next uncordon",
+			after:        map[string]gpu.Pod{"c2": trainer},
+			failing:      "c2",
+			wantStopped:  map[string]time.Duration{},
+			wantErr:      "runtime refused",
+			wantRecorded: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			e := containers.Evicted{Dir: t.TempDir()}
+			r := &stoppingRuntime{pods: map[string]gpu.Pod{"c1": trainer, "o1": other}, stopped: map[string]time.Duration{}}
+			require.NoError(t, e.Stop(t.Context(), r, "c1", 7*time.Second))
+			require.Equal(t, map[string]time.Duration{"c1": 7 * time.Second}, r.stopped)
+
+			r.pods, r.failing, r.stopped = tt.after, tt.failing, map[string]time.Duration{}
+			restarted, err := e.Restart(t.Context(), r)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantStopped, r.stopped)
+			var names []string
+			for _, p := range restarted {
+				names = append(names, p.Name)
+			}
+			require.Equal(t, tt.wantPods, names)
+			entries, err := os.ReadDir(e.Dir)
+			require.NoError(t, err)
+			require.Equal(t, tt.wantRecorded, len(entries) == 1)
+
+			r.stopped = map[string]time.Duration{}
+			if !tt.wantRecorded {
+				_, err = e.Restart(t.Context(), r)
+				require.NoError(t, err)
+				require.Empty(t, r.stopped, "forgotten after the restart")
+			}
+		})
+	}
+}

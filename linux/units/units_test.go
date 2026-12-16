@@ -28,7 +28,9 @@ func TestStopUnit(t *testing.T) {
 	ctx := t.Context()
 	unit := "gpuzap-test-" + strconv.Itoa(os.Getpid()) + ".service"
 	file := "/run/systemd/system/" + unit
-	require.NoError(t, os.WriteFile(file, []byte("[Service]\nExecStart=/bin/sleep 600\n"), 0o644))
+	// A unit systemd starts at most once in ten minutes: the second start needs gpuzap to clear its start limit.
+	spec := "[Unit]\nStartLimitIntervalSec=600\nStartLimitBurst=1\n[Service]\nExecStart=/bin/sleep 600\n"
+	require.NoError(t, os.WriteFile(file, []byte(spec), 0o644))
 	systemctl := func(args ...string) { require.NoError(t, exec.CommandContext(ctx, "systemctl", args...).Run(), args) }
 	systemctl("daemon-reload")
 	t.Cleanup(func() {

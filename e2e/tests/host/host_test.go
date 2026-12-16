@@ -3,11 +3,12 @@
 package host
 
 import (
-	"fmt"
 	"maps"
 	"slices"
 	"testing"
+	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/sugarraysam/gpuzap/e2e/internal/lib/gpuzap"
@@ -51,14 +52,33 @@ func TestHostDaemons(t *testing.T) {
 		system.EventuallyDCGMHolds(t, "gpu0")
 	})
 
-	t.Run("DCGM restarted while a GPU stays cordoned cannot open that GPU", func(t *testing.T) {
+	t.Run("DCGM stays stopped while a GPU stays cordoned, and the last uncordon starts it", func(t *testing.T) {
 		system.Restore(t)
 		gpuzap.MustRun(t, "drain", "gpu0", "gpu1")
 		gpuzap.MustRun(t, "uncordon", "gpu0")
-		last := fmt.Sprintf("gpu%d", profile.Get().GPUs-1)
-		system.EventuallyDCGMHolds(t, "gpu0", last)
-		require.NotContains(t, gpuzap.Holders(t, "gpu1"), "nvidia-dcgm.service")
+		require.False(t, system.Active("nvidia-dcgm.service"))
 		require.Equal(t, "Ready,Cordoned", gpuzap.Status(t, "gpu1"))
+
+		gpuzap.MustRun(t, "uncordon", "gpu1")
+		system.EventuallyDCGMHolds(t, profile.Get().GPUNames()...)
+	})
+
+	t.Run("persistenced restarted under a cordon opens the GPU again at uncordon", func(t *testing.T) {
+		system.Restore(t)
+		gpuzap.MustRun(t, "cordon", "gpu2")
+		system.Systemctl(t, "restart", "nvidia-persistenced.service")
+		require.EventuallyWithT(t, func(c *assert.CollectT) {
+			_, ok := gpuzap.Holders(t, "gpu3")["nvidia-persistenced.service"]
+			require.True(c, ok, "persistenced holds gpu3")
+		}, 30*time.Second, 500*time.Millisecond)
+		require.NotContains(t, gpuzap.Holders(t, "gpu2"), "nvidia-persistenced.service")
+		pid := system.MainPID(t, "nvidia-persistenced.service")
+
+		out := gpuzap.MustRun(t, "uncordon", "gpu2")
+		require.Contains(t, out, "asking nvidia-persistenced.service to open gpu2 again")
+		require.NotContains(t, out, "warning")
+		require.Contains(t, gpuzap.Holders(t, "gpu2"), "nvidia-persistenced.service")
+		require.Equal(t, pid, system.MainPID(t, "nvidia-persistenced.service"), "uncordon does not restart persistenced")
 	})
 
 	t.Run("uncordon leaves stopped a unit gpuzap did not stop", func(t *testing.T) {

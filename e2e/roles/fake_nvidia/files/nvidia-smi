@@ -1,7 +1,22 @@
 #!/bin/bash
-# nvidia-smi for the fake_nvidia module: only the two calls gpuzap makes
-# (vendors/nvidia ASSUMPTIONS.md N4, N6).
+# nvidia-smi for the fake_nvidia module: only the calls gpuzap makes
+# (vendors/nvidia ASSUMPTIONS.md N4, N6, N16).
 set -eu
+
+# Asks nvidia-persistenced to open a GPU, standing in for its RPC socket
+# (e2e/ASSUMPTIONS.md E18).
+persist() {
+	run=/var/run/nvidia-persistenced
+	rm -f "$run/ack"
+	echo "$1" >"$run/request"
+	kill -USR1 "$(cat "$run/nvidia-persistenced.pid")"
+	i=0
+	while [ ! -e "$run/ack" ] && [ $i -lt 50 ]; do
+		sleep 0.1
+		i=$((i + 1))
+	done
+	[ "$(cat "$run/ack" 2>/dev/null)" = ok ]
+}
 
 id='' action=''
 while [ $# -gt 0 ]; do
@@ -9,6 +24,7 @@ while [ $# -gt 0 ]; do
 	-i) id=$2; shift ;;
 	--gpu-reset | -r) action=reset ;;
 	--query-gpu=uuid) action=uuid ;;
+	--persistence-mode=1) action=persist ;;
 	--format=csv,noheader) ;;
 	*) echo "fake nvidia-smi: unsupported argument $1" >&2; exit 2 ;;
 	esac
@@ -30,6 +46,13 @@ for dir in /proc/driver/nvidia/gpus/*; do
 			esac
 		fi
 		echo "GPU $bdf was successfully reset."
+		;;
+	persist)
+		if ! persist "/dev/nvidia$minor"; then
+			echo "Failed to enable persistence mode for GPU $bdf." >&2
+			exit 255
+		fi
+		echo "Enabled persistence mode for GPU $bdf."
 		;;
 	uuid)
 		if [ "$(cat "/proc/fake_nvidia/$minor/health")" != ok ]; then
