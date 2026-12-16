@@ -117,7 +117,10 @@ GPU is cordoned:
 - the units a drain stopped start again;
 - the pod containers a drain stopped, which the kubelet restarted under the
   cordon, are stopped once more, so the kubelet starts them with every GPU.
-  A pod in back-off is left to its next start;
+  A pod in back-off is left to its next start, which waits for the end of
+  the kubelet's back-off: up to 5 minutes by default, after a drain of every
+  GPU where each restart failed. `uncordon` names such pods; deleting one
+  starts it at once;
 - `nvidia-persistenced` is not restarted, which would touch every GPU: while
   it runs, every uncordon asks it to open each uncordoned GPU it does not
   hold with `nvidia-smi --persistence-mode=1 -i <uuid>`, even when a reset

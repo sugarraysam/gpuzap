@@ -13,6 +13,7 @@ type ContainerManager interface {
 	StopContainer(ctx context.Context, id string, grace time.Duration) error
 	// RestartPods stops the running container of each pod gpuzap stopped a
 	// container of, so the kubelet starts it again with every GPU, then
-	// forgets them. It returns the pods it restarted.
+	// forgets them. It returns the pods it restarted, and those with no
+	// container running marked Waiting.
 	RestartPods(ctx context.Context) ([]Pod, error)
 }

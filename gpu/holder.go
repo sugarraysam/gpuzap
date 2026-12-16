@@ -41,6 +41,10 @@ type Pod struct {
 	Labels    map[string]string
 	// GracePeriod is zero when the kubelet did not record it.
 	GracePeriod time.Duration
+	// Waiting is set by ContainerManager.RestartPods on a pod it found with
+	// no container running: the kubelet starts the next one at the end of
+	// its crash-loop back-off.
+	Waiting bool
 }
 
 // HolderPolicy is what a vendor's reset requires of the processes holding a GPU.

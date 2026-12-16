@@ -277,7 +277,12 @@ func (s *State) RestartEvicted() []gpu.Pod {
 		i := slices.IndexFunc(s.Processes, func(p Process) bool {
 			return p.Pod != nil && p.Pod.UID == pod.UID && p.Pod.Container == pod.Container
 		})
-		if i >= 0 && s.StopContainer(s.Processes[i].Container) == nil {
+		switch {
+		case i >= 0 && !pod.Waiting:
+			if s.StopContainer(s.Processes[i].Container) == nil {
+				restarted = append(restarted, pod)
+			}
+		case pod.Waiting:
 			restarted = append(restarted, pod)
 		}
 	}
@@ -307,14 +312,17 @@ func (s *State) Persist(index int) error {
 	return nil
 }
 
-// RestartCrashLooping runs at uncordon; a real kubelet waits out its back-off
-// (A15). A pod in back-off has no container for gpuzap to restart.
+// RestartCrashLooping runs at uncordon, where a real kubelet waits out its
+// back-off (A15): an evicted pod it restarts is marked Waiting, since gpuzap
+// found no container of it to restart.
 func (s *State) RestartCrashLooping() {
 	waiting := s.CrashLooping
 	s.CrashLooping = nil
-	s.Evicted = slices.DeleteFunc(s.Evicted, func(e gpu.Pod) bool {
-		return slices.ContainsFunc(waiting, func(p Process) bool { return p.Pod.UID == e.UID && p.Pod.Container == e.Container })
-	})
+	for i, e := range s.Evicted {
+		if slices.ContainsFunc(waiting, func(p Process) bool { return p.Pod.UID == e.UID && p.Pod.Container == e.Container }) {
+			s.Evicted[i].Waiting = true
+		}
+	}
 	byContainer := map[string][]Process{}
 	var order []string
 	for _, p := range waiting {

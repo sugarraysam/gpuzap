@@ -55,7 +55,8 @@ func (e Evicted) Stop(ctx context.Context, r Runtime, id string, grace time.Dura
 }
 
 // Restart stops the running container of each recorded pod so the kubelet
-// starts it again; a pod with none starts its next with every GPU, so it is only forgotten.
+// starts it again. A pod with none starts its next with every GPU once the
+// kubelet's back-off ends, so it is returned Waiting and forgotten.
 func (e Evicted) Restart(ctx context.Context, r Runtime) ([]gpu.Pod, error) {
 	entries, err := os.ReadDir(e.dir())
 	if errors.Is(err, fs.ErrNotExist) || err == nil && len(entries) == 0 {
@@ -84,17 +85,22 @@ func (e Evicted) Restart(ctx context.Context, r Runtime) ([]gpu.Pod, error) {
 			errs = append(errs, fmt.Errorf("%s: %w", path, err))
 			continue
 		}
-		stopped := true
+		stopped, found := true, false
 		for id, now := range running {
 			if key(now) != key(p) {
 				continue
 			}
+			found = true
 			if err := r.StopContainer(ctx, id, p.GracePeriod); err != nil {
 				errs = append(errs, err)
 				stopped = false
 				continue
 			}
 			restarted = append(restarted, now)
+		}
+		if !found {
+			p.Waiting = true
+			restarted = append(restarted, p)
 		}
 		if stopped {
 			errs = append(errs, os.Remove(path))

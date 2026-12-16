@@ -211,9 +211,10 @@ func TestUncordonBringsBackWhatStartedUnderACordon(t *testing.T) {
 			wantHeld: map[string]string{"gpu0": "python", "gpu1": "python"},
 		},
 		{
-			name:       "a pod in back-off starts with every GPU and is not restarted",
+			name:       "a pod in back-off starts with every GPU, is not restarted and is named",
 			setup:      []func(*emulator, drain.Helper){held(false, "gpu0", "gpu1"), drained("gpu1")},
 			uncordon:   "gpu1",
+			wantOut:    "pod ml/trainer-0 container trainer is in the kubelet's crash-loop back-off",
 			wantNotOut: "restarting",
 			wantHeld:   map[string]string{"gpu1": "python"},
 		},
