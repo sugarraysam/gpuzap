@@ -48,9 +48,10 @@ func TestEvicted(t *testing.T) {
 			wantPods:    []string{"trainer-0"},
 		},
 		{
-			name:        "a pod with no running container is only forgotten",
+			name:        "a pod with no running container, in back-off, is returned waiting and forgotten",
 			after:       map[string]gpu.Pod{"o1": other},
 			wantStopped: map[string]time.Duration{},
+			wantPods:    []string{"trainer-0 waiting"},
 		},
 		{
 			name:         "a stop the runtime refuses is kept for the next uncordon",
@@ -78,6 +79,9 @@ func TestEvicted(t *testing.T) {
 			require.Equal(t, tt.wantStopped, r.stopped)
 			var names []string
 			for _, p := range restarted {
+				if p.Waiting {
+					p.Name += " waiting"
+				}
 				names = append(names, p.Name)
 			}
 			require.Equal(t, tt.wantPods, names)

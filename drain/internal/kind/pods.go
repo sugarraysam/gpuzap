@@ -66,6 +66,11 @@ func (p Pods) Undrain(ctx context.Context, last bool) error {
 	}
 	restarted, err := p.Host.RestartPods(ctx)
 	for _, pod := range restarted {
+		if pod.Waiting {
+			p.Printf("%s is in the kubelet's crash-loop back-off; it starts with every GPU when that ends, "+
+				"5 minutes at most by default, or at once if the pod is deleted\n", PodName(pod))
+			continue
+		}
 		p.Printf("restarting %s so it opens every GPU\n", PodName(pod))
 	}
 	if err != nil {
