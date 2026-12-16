@@ -53,24 +53,23 @@ func newEmulator(o *options, e *emulator) *cobra.Command {
 }
 
 func newEmulatorInit(e *emulator) *cobra.Command {
-	var (
-		model string
-		gpus  int
-	)
+	var c fakehost.Config
 	cmd := &cobra.Command{
 		Use:   "init",
 		Short: "Start over with a fresh HGX machine",
 		Args:  cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			if err := e.host().Init(model, gpus); err != nil {
+			if err := e.host().Init(c); err != nil {
 				return err
 			}
-			fmt.Fprintf(cmd.OutOrStdout(), "emulating %d x %s in %s\n", gpus, model, e.state)
+			fmt.Fprintf(cmd.OutOrStdout(), "emulating %d x %s in %s\n", c.GPUs, c.Model, e.state)
 			return nil
 		},
 	}
-	cmd.Flags().StringVar(&model, "model", fakehost.ModelH100, "GPU model: "+strings.Join(fakehost.Models(), ", "))
-	cmd.Flags().IntVar(&gpus, "gpus", 8, "number of GPUs")
+	cmd.Flags().StringVar(&c.Model, "model", fakehost.ModelH100, "GPU model: "+strings.Join(fakehost.Models(), ", "))
+	cmd.Flags().IntVar(&c.GPUs, "gpus", 8, "number of GPUs")
+	cmd.Flags().StringVar(&c.Driver, "driver", fakehost.DefaultDriver, "NVIDIA driver version")
+	cmd.Flags().StringVar(&c.Kernel, "kernel", fakehost.DefaultKernel, "kernel release")
 	return cmd
 }
 

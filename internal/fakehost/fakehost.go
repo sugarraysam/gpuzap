@@ -5,6 +5,7 @@
 package fakehost
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -19,12 +20,17 @@ import (
 	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/nvidia"
 	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/nvidia/h100"
 	"github.com/sugarraysam/gpuzap/internal/fakehost/internal/units"
+	"github.com/sugarraysam/gpuzap/internal/gate"
+	"github.com/sugarraysam/gpuzap/internal/nvidiadrm"
 	"github.com/sugarraysam/gpuzap/linux/lock"
 	nvidiavendor "github.com/sugarraysam/gpuzap/vendors/nvidia"
 )
 
 const (
 	ModelH100 = h100.Name
+
+	DefaultDriver = "580.159.03"
+	DefaultKernel = "6.12.94"
 
 	Persistenced  = nvidia.Persistenced
 	FabricManager = nvidia.FabricManager
@@ -74,15 +80,45 @@ func (h Host) Devices(context.Context) (devices []gpu.Device, err error) {
 	return devices, err
 }
 
-// Init replaces the emulated machine with count GPUs of model.
-func (h Host) Init(model string, count int) error {
-	if !slices.Contains(Models(), model) {
-		return fmt.Errorf("unknown model %q, want one of %v", model, Models())
+// Config is the machine Init emulates. Empty versions take the defaults.
+type Config struct {
+	Model  string
+	GPUs   int
+	Driver string
+	Kernel string
+}
+
+// Init replaces the emulated machine.
+func (h Host) Init(c Config) error {
+	if !slices.Contains(Models(), c.Model) {
+		return fmt.Errorf("unknown model %q, want one of %v", c.Model, Models())
 	}
-	if count < 1 || count > 8 {
-		return fmt.Errorf("an HGX baseboard has 1 to 8 GPUs, not %d", count)
+	if c.GPUs < 1 || c.GPUs > 8 {
+		return fmt.Errorf("an HGX baseboard has 1 to 8 GPUs, not %d", c.GPUs)
 	}
-	return h.store.Save(machine.New(model, count))
+	s := machine.New(c.Model, c.GPUs)
+	s.Driver, s.Kernel = cmp.Or(c.Driver, DefaultDriver), cmp.Or(c.Kernel, DefaultKernel)
+	for _, v := range []string{s.Driver, s.Kernel} {
+		if _, err := gate.Parse(v); err != nil {
+			return err
+		}
+	}
+	return h.store.Save(s)
+}
+
+func (h Host) Inspect(context.Context) (info gpu.HostInfo, err error) {
+	err = h.store.View(func(s *machine.State) error {
+		v, err := gate.Parse(cmp.Or(s.Driver, DefaultDriver))
+		if err != nil {
+			return err
+		}
+		info = gpu.HostInfo{
+			Kernel: cmp.Or(s.Kernel, DefaultKernel),
+			Driver: gpu.DriverInfo{Name: "nvidia", Version: v.String(), Gates: gate.Statuses(v, nvidiadrm.ResetAware)},
+		}
+		return nil
+	})
+	return info, err
 }
 
 // Process is an emulated process. Unit and Container are mutually exclusive;

@@ -1,8 +1,11 @@
 package cli
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"strconv"
+	"strings"
 	"text/tabwriter"
 
 	"github.com/spf13/cobra"
@@ -14,13 +17,14 @@ import (
 func newGet(o *options) *cobra.Command {
 	var pods podFlags
 	cmd := &cobra.Command{
-		Use:   "get (gpus | holders [GPU...])",
-		Short: "List GPUs, or the processes holding them",
+		Use:   "get (gpus | holders [GPU...] | host)",
+		Short: "List GPUs, the processes holding them, or what the host runs",
 		Example: `  gpuzap get gpus
+  gpuzap get host                     # kernel, driver, and the version gates that apply
   gpuzap get holders gpu3
   gpuzap get holders gpu3 --evict-pods app=trainer   # what a drain with that selector would do`,
 		Args:      cobra.MinimumNArgs(1),
-		ValidArgs: []string{"gpus", "holders"},
+		ValidArgs: []string{"gpus", "holders", "host"},
 		RunE: func(cmd *cobra.Command, args []string) error {
 			h, err := o.helper(cmd, 0)
 			if err != nil {
@@ -34,8 +38,10 @@ func newGet(o *options) *cobra.Command {
 					return err
 				}
 				return getHolders(cmd, h, args[1:])
+			case "host":
+				return getHost(cmd, h)
 			default:
-				return fmt.Errorf("unknown resource %q: want gpus or holders", args[0])
+				return fmt.Errorf("unknown resource %q: want gpus, holders or host", args[0])
 			}
 		},
 	}
@@ -99,6 +105,27 @@ func getHolders(cmd *cobra.Command, h drain.Helper, args []string) error {
 		}
 		return nil
 	})
+}
+
+// getHost prints what it read even when the driver is missing, then the error.
+func getHost(cmd *cobra.Command, h drain.Helper) error {
+	info, inspectErr := h.Host.Inspect(cmd.Context())
+	err := table(cmd.OutOrStdout(), func(w io.Writer) error {
+		fmt.Fprintf(w, "KERNEL\t%s\n", dash(info.Kernel))
+		fmt.Fprintf(w, "DRIVER\t%s\n", dash(strings.TrimSpace(info.Driver.Name+" "+info.Driver.Version)))
+		return nil
+	})
+	if err != nil || len(info.Driver.Gates) == 0 {
+		return errors.Join(err, inspectErr)
+	}
+	fmt.Fprintln(cmd.OutOrStdout())
+	return errors.Join(inspectErr, table(cmd.OutOrStdout(), func(w io.Writer) error {
+		fmt.Fprintln(w, "GATE\tSINCE\tAPPLIES\tSOURCE")
+		for _, g := range info.Driver.Gates {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", g.Name, g.Since, strconv.FormatBool(g.Applies), g.Source)
+		}
+		return nil
+	}))
 }
 
 func table(out io.Writer, write func(io.Writer) error) error {

@@ -56,6 +56,10 @@ make tag VERSION=v0.1.0-alpha          # after that PR merges: git tag -s, push
   `vendors/internal/skeleton`.
 - eBPF programs are C (`*.bpf.c`) compiled by `bpf2go` through `go generate` (`make generate`); commit the generated
   `*_bpfel.go` and `*_bpfel.o`, which CI checks with `make check-generate`.
+- A behaviour that starts at a kernel or driver version is an
+  `internal/gate.Gate` with a public source, declared next to the code it
+  decides (`internal/nvidiadrm.ResetAware`), never in `internal/gate`. Each
+  vendor reports its driver's gates from `gpu.DriverReader`.
 - Never name a directory `vendor/`: Go treats it as vendored modules.
 - Reuse maintained libraries (cilium/ebpf, prometheus/procfs, go-systemd,
   cobra, testify) before writing your own.
