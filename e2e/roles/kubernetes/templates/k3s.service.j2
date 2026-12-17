@@ -3,13 +3,13 @@
 # Cilium as its pod network.
 [Unit]
 Description=k3s server on {{ kubernetes_runtime }}
-Wants=network-online.target {{ kubernetes_units[kubernetes_runtime] }}
-After=network-online.target {{ kubernetes_units[kubernetes_runtime] }}
+Wants=network-online.target {{ kubernetes_runtime_spec.unit }}
+After=network-online.target {{ kubernetes_runtime_spec.unit }}
 
 [Service]
 Type=notify
 ExecStart=/usr/local/bin/k3s server \
-  --container-runtime-endpoint unix://{{ kubernetes_sockets[kubernetes_runtime] }} \
+  --container-runtime-endpoint unix://{{ kubernetes_runtime_spec.socket }} \
   --kubelet-arg cgroup-driver=systemd \
   --flannel-backend none \
   --disable-network-policy \

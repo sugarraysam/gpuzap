@@ -1,0 +1,6 @@
+---
+ansible:
+  env:
+    E2E_PROFILE: hgx-modeset-595
+    E2E_MODEL: b300-sxm6
+    E2E_RUN: ^TestKernelModule$$

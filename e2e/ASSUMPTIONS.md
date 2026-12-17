@@ -27,6 +27,8 @@ row here. **Status** as in [fakehost's table](../internal/fakehost/ASSUMPTIONS.m
 | E17 | `nvidia_drm` loaded with `modeset=1` takes a kernel hold on every GPU, which a reset counts before 595.44.02 and does not from it; unloaded, it drops the hold. The fake `nvidia_drm` takes and drops that hold through `fake_nvidia`, which the reset refuses while it is held; the shim then prints `In use by another client`. | docs | vendors/nvidia N9, N14, N15 |
 | E18 | `nvidia-smi --persistence-mode=1 -i <id>` asks a running `nvidia-persistenced` to open the GPU, without a restart. The shim and `gpu-hold`'s persona do this over a request file and SIGUSR1, standing in for the daemon's RPC socket. | docs | vendors/nvidia N16 |
 | E19 | `nvidia-smi --query-gpu=uuid -i <id>` opens the GPU, so on a cordoned one it exits 6 with `No devices were found` unless the caller is exempt from the cordon; the shim opens the device file to do the same. | tested | vendors/nvidia N6 |
+| E20 | k3s and RKE2 run their embedded containerd at `/run/k3s/containerd/containerd.sock`, not containerd's default socket. `hgx-k8s-containerd-k3s` runs the standalone containerd at that address: gpuzap only talks CRI over the socket. | tested | [k3s's containerd address](https://github.com/k3s-io/k3s/blob/bd06c36787743a1c805f7b8dcc216d4daac6bb08/pkg/agent/run_linux.go#L15); the socket on an RKE2 node with eight B300 GPUs |
+| E21 | An HGX B300 SXM6 is PCI `10de:3182`, and its `Model` line reads `Unknown` on driver 580. | tested | vendors/nvidia N19; `/proc/driver/nvidia/gpus/<bdf>/information` and `nvidia-smi -L` on an HGX B300 host, driver 580.178 |
 
 The fake driver is `roles/fake_nvidia`: a kernel module that puts PCI functions
 with NVIDIA's ids on a software root bus and makes `/dev/nvidiaN` and the
@@ -40,7 +42,7 @@ reads only its exit status and the UUID. The module's test controls live in
 (`e2e/internal/gpuhold`) under each daemon's name, so the kernel's comm is
 theirs: `nvidia-persiste` (15 bytes), `nv-hostengine`, `nv-fabricmanager`.
 
-`roles/kubernetes` runs a single-node k3s on containerd or CRI-O (E11), with
+`roles/kubernetes` runs a single-node k3s on containerd, at its own address or k3s's (E20), or CRI-O (E11), with
 Cilium as its pod network, and
 `roles/gpu_device_plugin` stands in for the vendor's device plugin with
 [generic-device-plugin](https://github.com/squat/generic-device-plugin),

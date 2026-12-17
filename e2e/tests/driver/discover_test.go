@@ -23,6 +23,7 @@ var nvidiaModels = map[string]struct {
 }{
 	"h100-sxm5-80gb": {pciDevice: "0x2330", name: "NVIDIA H100 80GB HBM3"},
 	"h200-sxm-141gb": {pciDevice: "0x2335", name: "NVIDIA H200"},
+	"b300-sxm6":      {pciDevice: "0x3182", name: "Unknown"},
 }
 
 func TestDiscover(t *testing.T) {
@@ -38,7 +39,7 @@ func TestDiscover(t *testing.T) {
 				require.Equal(t, fmt.Sprintf("gpu%d", i), g["NAME"])
 				require.Equal(t, "Ready", g["STATUS"])
 				require.Equal(t, model.name, g["MODEL"])
-				require.Equal(t, g["PCI ADDRESS"], g["RESET GROUP"], "Hopper resets one GPU alone")
+				require.Equal(t, g["PCI ADDRESS"], g["RESET GROUP"], "HGX Hopper and Blackwell reset one GPU alone")
 				sysfs := "/sys/bus/pci/devices/" + g["PCI ADDRESS"]
 				require.Equal(t, "0x10de", system.ReadTrim(t, filepath.Join(sysfs, "vendor")))
 				require.Equal(t, model.pciDevice, system.ReadTrim(t, filepath.Join(sysfs, "device")))

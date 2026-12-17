@@ -26,7 +26,7 @@
     creates: /opt/cni/bin/loopback
 
 - name: Install the {{ kubernetes_runtime }} container runtime
-  ansible.builtin.include_tasks: "{{ kubernetes_runtime }}.yml"
+  ansible.builtin.include_tasks: "{{ kubernetes_runtime_spec.install }}.yml"
 
 - name: Download k3s
   ansible.builtin.get_url:

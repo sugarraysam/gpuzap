@@ -25,7 +25,8 @@ type Profile struct {
 	Driver string `json:"driver"`
 	// NvidiaDRM loads a fake nvidia_drm with modeset=1.
 	NvidiaDRM bool `json:"nvidia_drm"`
-	// Runtime is the container runtime of a Kubernetes profile: containerd or crio.
+	// Runtime is the container runtime of a Kubernetes profile: containerd,
+	// containerd-k3s or crio.
 	Runtime string `json:"runtime"`
 }
 
