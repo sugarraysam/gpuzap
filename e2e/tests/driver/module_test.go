@@ -5,6 +5,8 @@ package driver
 import (
 	"os"
 	"os/exec"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -94,4 +96,47 @@ func TestKernelModule(t *testing.T) {
 		require.Equal(t, "Y", system.ReadTrim(t, modeset), "nvidia_drm is back with modeset on")
 		require.NoFileExists(t, "/run/gpuzap/modules/nvidia_drm")
 	})
+	t.Run("a reset GPU gets the last DRM nodes when the last uncordon loads nvidia_drm again", func(t *testing.T) {
+		loadNvidiaDRM(t)
+		addr := pciAddresses(t)
+		before := cardOrder(t, addr)
+		gpuzap.MustRun(t, "drain", "gpu1", "--unload-modules")
+		gpuzap.MustRun(t, "reset", "gpu1")
+		gpuzap.MustRun(t, "uncordon", "gpu1")
+		want := append(slices.DeleteFunc(slices.Clone(before), func(a string) bool { return a == addr["gpu1"] }), addr["gpu1"])
+		require.Equal(t, want, cardOrder(t, addr), "/dev/nvidiaN stays, /dev/dri renumbers (vendors/nvidia N12)")
+	})
+}
+
+// pciAddresses maps each GPU's name to its PCI address.
+func pciAddresses(t *testing.T) map[string]string {
+	t.Helper()
+	var gpus []struct {
+		Name       string `json:"name"`
+		PCIAddress string `json:"pci_address"`
+	}
+	gpuzap.JSON(t, &gpus, "get", "gpus")
+	out := map[string]string{}
+	for _, g := range gpus {
+		out[g.Name] = g.PCIAddress
+	}
+	return out
+}
+
+// cardOrder lists the GPUs' PCI addresses by their DRM card number.
+func cardOrder(t *testing.T, addr map[string]string) []string {
+	t.Helper()
+	cards := fakenvidia.Cards(t)
+	var order []string
+	for _, a := range addr {
+		require.Contains(t, cards, a, "nvidia_drm gives every GPU a card")
+		order = append(order, a)
+	}
+	number := func(a string) int {
+		n, err := strconv.Atoi(strings.TrimPrefix(cards[a], "card"))
+		require.NoError(t, err)
+		return n
+	}
+	slices.SortFunc(order, func(a, b string) int { return number(a) - number(b) })
+	return order
 }
