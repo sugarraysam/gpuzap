@@ -50,7 +50,7 @@ func TestReset(t *testing.T) {
 			name:       "a dry run resets nothing",
 			prepare:    "drain",
 			args:       "reset gpu0 --dry-run",
-			wantOut:    "gpu0 would be reset (dry run)",
+			wantOut:    `msg="would reset" gpus=[gpu0] dry_run=true`,
 			wantStatus: "Ready,Cordoned",
 		},
 		{
@@ -120,7 +120,7 @@ func TestReset(t *testing.T) {
 		_, err := gpuzap.Run(t, "reset", "gpu0")
 		require.Error(t, err)
 		fakenvidia.RequireResetOnly(t, before)
-		require.Contains(t, gpuzap.MustRun(t, "reset", "gpu0"), "gpu0 reset")
+		require.Contains(t, gpuzap.MustRun(t, "reset", "gpu0"), "msg=reset gpus=[gpu0]")
 		fakenvidia.RequireResetOnly(t, before, 0)
 		require.Empty(t, gpuzap.ExemptCgroups(t), "no run is left exempt from the cordon")
 	})

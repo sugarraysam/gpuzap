@@ -37,8 +37,8 @@ func TestHostDaemons(t *testing.T) {
 	t.Run("drain stops DCGM, keeps the rest, and uncordon starts DCGM again", func(t *testing.T) {
 		system.Restore(t)
 		out := gpuzap.MustRun(t, "drain", "gpu0")
-		require.Contains(t, out, "evicting unit nvidia-dcgm.service")
-		require.Contains(t, out, "gpu0 drained")
+		require.Contains(t, out, `msg="evicting unit" unit=nvidia-dcgm.service`)
+		require.Contains(t, out, "msg=drained gpu=gpu0")
 		require.False(t, system.Active("nvidia-dcgm.service"))
 		require.True(t, system.Active("nvidia-persistenced.service"))
 		require.True(t, system.Active("nvidia-fabricmanager.service"))
@@ -75,8 +75,8 @@ func TestHostDaemons(t *testing.T) {
 		pid := system.MainPID(t, "nvidia-persistenced.service")
 
 		out := gpuzap.MustRun(t, "uncordon", "gpu2")
-		require.Contains(t, out, "asking nvidia-persistenced.service to open gpu2 again")
-		require.NotContains(t, out, "warning")
+		require.Contains(t, out, `msg="asking the vendor's daemons to open the GPU again" gpu=gpu2 daemons=[nvidia-persistenced.service]`)
+		require.NotContains(t, out, "level=WARN")
 		require.Contains(t, gpuzap.Holders(t, "gpu2"), "nvidia-persistenced.service")
 		require.Equal(t, pid, system.MainPID(t, "nvidia-persistenced.service"), "uncordon does not restart persistenced")
 	})
@@ -93,7 +93,7 @@ func TestHostDaemons(t *testing.T) {
 	t.Run("dry run changes nothing", func(t *testing.T) {
 		system.Restore(t)
 		out := gpuzap.MustRun(t, "drain", "gpu6", "--dry-run")
-		require.Contains(t, out, "evicting unit nvidia-dcgm.service (dry run)")
+		require.Contains(t, out, `msg="evicting unit" unit=nvidia-dcgm.service dry_run=true`)
 		require.True(t, system.Active("nvidia-dcgm.service"))
 		require.Equal(t, "Ready", gpuzap.Status(t, "gpu6"))
 	})
@@ -158,7 +158,7 @@ func TestBlockingHolders(t *testing.T) {
 			require.Equal(t, "Ready,Cordoned", gpuzap.Status(t, "gpu3"), "a refused drain leaves the GPU cordoned")
 
 			out = gpuzap.MustRun(t, "drain", "gpu5")
-			require.Contains(t, out, "gpu5 drained", "a holder of gpu3 does not block gpu5")
+			require.Contains(t, out, "msg=drained gpu=gpu5", "a holder of gpu3 does not block gpu5")
 		})
 	}
 }

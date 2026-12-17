@@ -84,7 +84,7 @@ func TestKernelModule(t *testing.T) {
 	t.Run("drain --unload-modules unloads nvidia_drm, and the last uncordon loads it again", func(t *testing.T) {
 		loadNvidiaDRM(t)
 		out := gpuzap.MustRun(t, "drain", "gpu0", "--unload-modules")
-		require.Contains(t, out, "unloading kernel module nvidia_drm")
+		require.Contains(t, out, `msg="unloading kernel module" module=nvidia_drm`)
 		require.NoFileExists(t, modeset, "the drain unloads nvidia_drm")
 		require.FileExists(t, "/run/gpuzap/modules/nvidia_drm")
 		before := fakenvidia.ResetCounts(t)

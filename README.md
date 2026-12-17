@@ -58,6 +58,19 @@ them and decides what to do on failure:
 gpuzap drain gpu3 && gpuzap reset gpu3 && gpuzap uncordon gpu3
 ```
 
+Results, such as `get`'s tables, go to stdout. What a run does goes to stderr
+as log records (`log/slog` text, one `key=value` line each), at `info` and
+above by default; `--log-level debug` adds each phase and how long it took,
+`--log-level warn` keeps only what needs attention:
+
+```console
+$ gpuzap drain gpu3
+time=2026-12-15T10:00:00.120Z level=INFO msg=cordoned gpu=gpu3
+time=2026-12-15T10:00:00.410Z level=INFO msg="evicting unit" unit=nvidia-dcgm.service
+time=2026-12-15T10:00:01.950Z level=INFO msg=drained gpu=gpu3
+time=2026-12-15T10:00:01.951Z level=INFO msg=took total=1.831s phases.lock=1ms phases.cordon=12ms phases.drain=1.818s
+```
+
 `all` stands for every GPU, and a GPU can be named by its name, UUID or PCI
 address. The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100, H200),
 tried on HGX H100 and H200 hosts with driver 580 and Linux 6.12. A model gpuzap does not know is listed,

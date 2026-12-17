@@ -36,10 +36,10 @@ func (u SystemdUnits) Drain(ctx context.Context, holders []Holder, dryRun bool) 
 		}
 		stopped = append(stopped, holder.Unit)
 		if dryRun {
-			u.Printf("evicting unit %s (dry run)\n", holder.Unit)
+			u.Log.Info("evicting unit", "unit", holder.Unit, "dry_run", true)
 			continue
 		}
-		u.Printf("evicting unit %s\n", holder.Unit)
+		u.Log.Info("evicting unit", "unit", holder.Unit)
 		if err := u.Host.StopUnit(ctx, holder.Unit); err != nil {
 			return fmt.Errorf("stop %s: %w", holder.Unit, err)
 		}

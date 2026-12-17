@@ -7,7 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
+	"log/slog"
 	"slices"
 	"strings"
 	"sync"
@@ -36,7 +36,8 @@ const DefaultLease = 15 * time.Second
 
 type Helper struct {
 	Host gpu.Host
-	Out  io.Writer
+	// Log receives what a run does, one record per step; nil discards it.
+	Log *slog.Logger
 	// Timeout bounds how long Drain waits for evicted holders to let go.
 	Timeout      time.Duration
 	PollInterval time.Duration
@@ -201,7 +202,7 @@ func (h Helper) lock(ctx context.Context) (func() error, error) {
 	case l := <-got:
 		return l.unlock, l.err
 	case <-time.After(lockNotice):
-		h.printf("waiting for another gpuzap run to release the host lock\n")
+		h.log().Info("waiting for another gpuzap run to release the host lock")
 	}
 	l := <-got
 	return l.unlock, l.err
@@ -225,14 +226,14 @@ func (h Helper) cordon(ctx context.Context, devices []gpu.Device, lease time.Dur
 				return err
 			}
 			if cordoned {
-				h.printf("%s already cordoned\n", info.Name)
+				h.log().Info("already cordoned", "gpu", info.Name)
 				continue
 			}
 			if err := h.Host.Cordon(ctx, info.File, lease); err != nil {
 				return fmt.Errorf("cordon %s: %w", info.Name, err)
 			}
 			ours = append(ours, d)
-			h.printf("%s cordoned\n", info.Name)
+			h.log().Info("cordoned", "gpu", info.Name)
 		}
 		return nil
 	})
@@ -292,7 +293,7 @@ func (h Helper) uncordon(ctx context.Context, devices []gpu.Device) error {
 			if err := h.Host.Uncordon(ctx, info.File); err != nil {
 				return fmt.Errorf("uncordon %s: %w", info.Name, err)
 			}
-			h.printf("%s uncordoned\n", info.Name)
+			h.log().Info("uncordoned", "gpu", info.Name)
 		}
 		if err := h.reattach(ctx, devices); err != nil {
 			return err
@@ -335,10 +336,13 @@ func (h Helper) reattach(ctx context.Context, devices []gpu.Device) error {
 		switch {
 		case errors.Is(err, errors.ErrUnsupported):
 		case err != nil:
-			h.printf("warning: %s: %v\n", info.Name, err)
+			h.log().Warn("the vendor's daemons may not open the GPU again", "gpu", info.Name, "err", err)
 		default:
-			who := cmp.Or(strings.Join(h.detached(holders, info.File.Path), ", "), "the vendor's daemons")
-			h.printf("asking %s to open %s again\n", who, info.Name)
+			attrs := []any{"gpu", info.Name}
+			if who := h.detached(holders, info.File.Path); len(who) > 0 {
+				attrs = append(attrs, "daemons", who)
+			}
+			h.log().Info("asking the vendor's daemons to open the GPU again", attrs...)
 		}
 	}
 	return nil
@@ -434,7 +438,7 @@ func (h Helper) evict(ctx context.Context, devices []gpu.Device, dryRun bool) er
 		return err
 	}
 	for _, d := range devices {
-		h.printf("%s drained\n", d.Info().Name)
+		h.log().Info("drained", "gpu", d.Info().Name)
 	}
 	return nil
 }
@@ -478,13 +482,13 @@ func (h Helper) reset(ctx context.Context, devices []gpu.Device, dryRun bool) er
 		return err
 	}
 	if dryRun {
-		h.printf("%s would be reset (dry run)\n", names(devices))
+		h.log().Info("would reset", "gpus", nameList(devices), "dry_run", true)
 		return nil
 	}
 	if err := h.resetAndCheck(ctx, devices); err != nil {
 		return err
 	}
-	h.printf("%s reset\n", names(devices))
+	h.log().Info("reset", "gpus", nameList(devices))
 	return nil
 }
 
@@ -594,10 +598,11 @@ func (h Helper) waitReleased(ctx context.Context, devices []gpu.Device) error {
 	}
 }
 
-func (h Helper) printf(format string, args ...any) {
-	if h.Out != nil {
-		fmt.Fprintf(h.Out, format, args...)
+func (h Helper) log() *slog.Logger {
+	if h.Log == nil {
+		return slog.New(slog.DiscardHandler)
 	}
+	return h.Log
 }
 
 // outside returns the devices that reset with devices but are not among them.
@@ -624,11 +629,15 @@ func files(devices []gpu.Device) []gpu.DeviceFile {
 }
 
 func names(devices []gpu.Device) string {
+	return strings.Join(nameList(devices), ", ")
+}
+
+func nameList(devices []gpu.Device) []string {
 	out := make([]string, len(devices))
 	for i, d := range devices {
 		out[i] = d.Info().Name
 	}
-	return strings.Join(out, ", ")
+	return out
 }
 
 func describe(devices []gpu.Device, holder gpu.Holder) string {

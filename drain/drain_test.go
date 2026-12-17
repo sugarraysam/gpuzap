@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"log/slog"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -30,6 +32,18 @@ type emulator struct {
 // oneGroup puts every emulated GPU in one reset group, the way an XGMI hive
 // resets together. The fake still resets only the device Reset is called on.
 type oneGroup struct{ fakehost.Host }
+
+const lockNotice = `level=INFO msg="waiting for another gpuzap run to release the host lock"` + "\n"
+
+// testLogger writes records without their time, so tests can compare them.
+func testLogger(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewTextHandler(w, &slog.HandlerOptions{ReplaceAttr: func(groups []string, a slog.Attr) slog.Attr {
+		if len(groups) == 0 && a.Key == slog.TimeKey {
+			return slog.Attr{}
+		}
+		return a
+	}}))
+}
 
 func (h oneGroup) Devices(ctx context.Context) ([]gpu.Device, error) {
 	all, err := h.Host.Devices(ctx)
@@ -57,7 +71,7 @@ func newEmulator(t *testing.T) *emulator {
 }
 
 func (e *emulator) helper() drain.Helper {
-	return drain.Helper{Host: e.view, Out: e.out, Timeout: time.Second, PollInterval: time.Millisecond}
+	return drain.Helper{Host: e.view, Log: testLogger(e.out), Timeout: time.Second, PollInterval: time.Millisecond}
 }
 
 func (e *emulator) gpus(names ...string) []gpu.Device {
@@ -127,7 +141,7 @@ func TestReset(t *testing.T) {
 			reset:        []string{"gpu3"},
 			wantResets:   []int{0, 0, 0, 1, 0, 0, 0, 0},
 			wantCordoned: []string{"/dev/nvidia3"},
-			wantOut:      "gpu3 reset\n",
+			wantOut:      "level=INFO msg=reset gpus=[gpu3]\n",
 		},
 		{
 			name:       "a GPU that is not cordoned refuses",
@@ -210,7 +224,7 @@ func TestReset(t *testing.T) {
 			dryRun:       true,
 			wantResets:   []int{0, 0, 0, 0, 0, 0, 0, 0},
 			wantCordoned: []string{"/dev/nvidia3"},
-			wantOut:      "gpu3 would be reset (dry run)\n",
+			wantOut:      `level=INFO msg="would reset" gpus=[gpu3] dry_run=true` + "\n",
 		},
 	}
 	for _, tt := range tests {
@@ -326,20 +340,20 @@ func TestLockTimeout(t *testing.T) {
 	}{
 		{
 			name:    "free lock, no notice",
-			wantOut: "gpu3 cordoned\n",
+			wantOut: "level=INFO msg=cordoned gpu=gpu3\n",
 		},
 		{
 			name:        "gives up after the lock timeout",
 			lockTimeout: 50 * time.Millisecond,
 			releaseIn:   time.Hour,
 			wantErr:     context.DeadlineExceeded,
-			wantOut:     "waiting for another gpuzap run to release the host lock\n",
+			wantOut:     lockNotice,
 		},
 		{
 			name:        "says it waits, then runs",
 			lockTimeout: 5 * time.Second,
 			releaseIn:   100 * time.Millisecond,
-			wantOut:     "waiting for another gpuzap run to release the host lock\ngpu3 cordoned\n",
+			wantOut:     lockNotice + "level=INFO msg=cordoned gpu=gpu3\n",
 		},
 		{
 			name:        "gives up before the notice",
