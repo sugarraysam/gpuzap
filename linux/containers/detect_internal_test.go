@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sugarraysam/gpuzap/gpu"
 	"github.com/sugarraysam/gpuzap/linux/containers/containerd"
 	"github.com/sugarraysam/gpuzap/linux/containers/crio"
 )
@@ -27,6 +28,26 @@ func TestDetect(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := detect(func(path string) bool { return slices.Contains(tt.sockets, path) })
 			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestResolveWithoutARuntime(t *testing.T) {
+	tests := []struct {
+		name     string
+		kubelet  bool
+		wantNote string
+	}{
+		{name: "on a Kubernetes node, the runtime is down", kubelet: true, wantNote: RuntimeDown},
+		{name: "off Kubernetes, a container is just a container"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			holders := []gpu.Holder{{Unit: "nvidia-dcgm.service"}, {Container: "0123456789abcdef"}}
+			require.NoError(t, resolve(t.Context(), nil, holders, tt.kubelet))
+			require.Empty(t, holders[0].Note)
+			require.Equal(t, tt.wantNote, holders[1].Note)
+			require.Nil(t, holders[1].Pod)
 		})
 	}
 }

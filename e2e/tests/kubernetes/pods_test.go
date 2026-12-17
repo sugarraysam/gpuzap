@@ -69,10 +69,10 @@ func TestPods(t *testing.T) {
 		{name: "a pod refuses the drain without --evict-pods", wantErr: "in pod ml/trainer-0 container trainer"},
 		{name: "a pod refuses the drain when --evict-pods does not select it", flags: "--evict-pods app=server", wantErr: "in pod ml/trainer-0 container trainer"},
 		{
-			name:    "with the container runtime stopped, a container gpuzap cannot tie to its pod refuses the drain",
+			name:    "with the container runtime stopped, a container gpuzap cannot tie to its pod refuses the drain, naming the runtime",
 			runtime: "stopped",
 			flags:   "--evict-pods app=trainer",
-			wantErr: "(trainer) in container ",
+			wantErr: "no container runtime answers on this Kubernetes node: is containerd or CRI-O running?",
 		},
 		{
 			name:    "with the container runtime frozen, the drain fails fast and stops nothing",

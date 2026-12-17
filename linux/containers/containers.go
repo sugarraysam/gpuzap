@@ -41,10 +41,31 @@ func exists(path string) bool {
 	return err == nil
 }
 
+// kubeletDir is the kubelet's root directory, there on a Kubernetes node
+// whether or not its container runtime runs.
+const kubeletDir = "/var/lib/kubelet"
+
+// RuntimeDown is the Note of a container holder on a Kubernetes node whose
+// container runtime gpuzap found no socket of.
+const RuntimeDown = "no container runtime answers on this Kubernetes node: is containerd or CRI-O running?"
+
 // Resolve sets the Pod of every holder whose container belongs to a pod. It
-// asks r only when a holder runs in a container; r may be nil.
+// asks r only when a holder runs in a container; r may be nil, and on a
+// Kubernetes node each container holder then gets RuntimeDown as its Note.
 func Resolve(ctx context.Context, r Runtime, holders []gpu.Holder) error {
-	if r == nil || !inContainer(holders) {
+	return resolve(ctx, r, holders, exists(kubeletDir))
+}
+
+func resolve(ctx context.Context, r Runtime, holders []gpu.Holder, kubelet bool) error {
+	if !inContainer(holders) {
+		return nil
+	}
+	if r == nil {
+		for i := range holders {
+			if kubelet && holders[i].Container != "" {
+				holders[i].Note = RuntimeDown
+			}
+		}
 		return nil
 	}
 	pods, err := r.Pods(ctx)
