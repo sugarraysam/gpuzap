@@ -263,3 +263,40 @@ func TestUncordonBringsBackWhatStartedUnderACordon(t *testing.T) {
 		})
 	}
 }
+
+// recorded is a host that records when the last uncordon loads modules,
+// starts units and restarts pods.
+type recorded struct {
+	fakehost.Host
+	calls *[]string
+}
+
+func (h recorded) LoadModule(ctx context.Context, name string) error {
+	*h.calls = append(*h.calls, "load "+name)
+	return h.Host.LoadModule(ctx, name)
+}
+
+func (h recorded) StartUnit(ctx context.Context, name string) error {
+	*h.calls = append(*h.calls, "start "+name)
+	return h.Host.StartUnit(ctx, name)
+}
+
+func (h recorded) RestartPods(ctx context.Context) ([]gpu.Pod, error) {
+	*h.calls = append(*h.calls, "restart pods")
+	return h.Host.RestartPods(ctx)
+}
+
+func TestLastUncordonUndoesTheDrainInReverse(t *testing.T) {
+	e := newEmulator(t)
+	require.NoError(t, e.host.SetModule("nvidia_drm", true, map[string]string{"modeset": "Y"}))
+	var calls []string
+	e.view = recorded{Host: e.host, calls: &calls}
+	h := e.helper()
+	h.UnloadModules = true
+	require.NoError(t, h.Drain(t.Context(), e.gpus("gpu3"), false))
+	calls = nil
+
+	require.NoError(t, h.Uncordon(t.Context(), e.gpus("gpu3")))
+	require.Equal(t, []string{"load nvidia_drm", "start " + fakehost.DCGM, "restart pods"}, calls,
+		"units and pods start once the device nodes the modules make are back")
+}
