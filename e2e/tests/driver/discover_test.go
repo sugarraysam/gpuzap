@@ -16,14 +16,15 @@ import (
 	"github.com/sugarraysam/gpuzap/e2e/internal/lib/system"
 )
 
-// nvidiaModels is what each model a profile names looks like on a real host.
+// nvidiaModels is what each model a profile names looks like on a real host,
+// and the model gpuzap shows for it: the driver's, unless it says Unknown (E21).
 var nvidiaModels = map[string]struct {
 	pciDevice string
 	name      string
 }{
 	"h100-sxm5-80gb": {pciDevice: "0x2330", name: "NVIDIA H100 80GB HBM3"},
 	"h200-sxm-141gb": {pciDevice: "0x2335", name: "NVIDIA H200"},
-	"b300-sxm6":      {pciDevice: "0x3182", name: "Unknown"},
+	"b300-sxm6":      {pciDevice: "0x3182", name: "NVIDIA B300 SXM6"},
 }
 
 func TestDiscover(t *testing.T) {
