@@ -1,0 +1,90 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>gpuzap coverage</title>
+<style>
+:root {
+	color-scheme: light dark;
+	--fg: #1f2328; --muted: #59636e; --bg: #fff; --line: #d1d9e0; --row: #f6f8fa;
+	--hi: #1a7f37; --mid: #9a6700; --lo: #cf222e; --track: #e6e9ec;
+}
+@media (prefers-color-scheme: dark) {
+	:root {
+		--fg: #e6edf3; --muted: #9198a1; --bg: #0d1117; --line: #3d444d; --row: #151b23;
+		--hi: #3fb950; --mid: #d29922; --lo: #f85149; --track: #262c36;
+	}
+}
+* { box-sizing: border-box; }
+body { margin: 0 auto; max-width: 1040px; padding: 32px 20px; background: var(--bg); color: var(--fg);
+	font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; }
+a { color: inherit; }
+h1 { font-size: 24px; margin: 0 0 4px; }
+.meta { color: var(--muted); margin: 0 0 24px; }
+.cards { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 12px; }
+.card { border: 1px solid var(--line); border-radius: 8px; padding: 12px 16px; }
+.card b { display: block; font-size: 26px; font-variant-numeric: tabular-nums; }
+.card span { color: var(--muted); }
+.tiers { color: var(--muted); margin: 0 0 24px; padding-left: 18px; }
+.row { display: grid; grid-template-columns: minmax(0, 1fr) 90px 70px 70px 70px 170px; gap: 8px; align-items: center;
+	padding: 6px 10px; font-variant-numeric: tabular-nums; }
+.row > :not(:first-child) { text-align: right; }
+.head { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); }
+details { border-bottom: 1px solid var(--line); }
+summary { list-style: none; cursor: pointer; }
+summary::-webkit-details-marker { display: none; }
+summary .name::before { content: "▸"; display: inline-block; width: 1em; color: var(--muted); }
+details[open] summary .name::before { content: "▾"; }
+summary:hover, details[open] summary { background: var(--row); }
+.name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-family: ui-monospace, Menlo, monospace; }
+.file .name { padding-left: 2em; }
+.file a { text-decoration: none; }
+.file a:hover { text-decoration: underline; }
+.total { font-weight: 600; border-top: 2px solid var(--line); }
+.bar { display: flex; align-items: center; gap: 8px; justify-content: flex-end; }
+.bar i { flex: 1; height: 8px; border-radius: 4px; background: var(--track); overflow: hidden; }
+.bar i::after { content: ""; display: block; height: 100%; width: var(--p); background: var(--c); }
+.bar b { width: 52px; }
+.hi { --c: var(--hi); } .mid { --c: var(--mid); } .lo { --c: var(--lo); }
+.hi b { color: var(--hi); } .mid b { color: var(--mid); } .lo b { color: var(--lo); }
+@media (max-width: 720px) {
+	.cards { grid-template-columns: repeat(2, 1fr); }
+	.row { grid-template-columns: minmax(0, 1fr) 120px; }
+	.row > :nth-child(n+2):nth-child(-n+5) { display: none; }
+}
+</style>
+</head>
+<body>
+<h1>gpuzap coverage</h1>
+<p class="meta">
+	{{- if .Commit}}<a href="https://github.com/sugarraysam/gpuzap/commit/{{.Commit}}">{{.Commit}}</a> · {{end -}}
+	{{.Date}} · <a href="cover.html">annotated source</a> · <a href="https://github.com/sugarraysam/gpuzap">repository</a>
+</p>
+<div class="cards">
+	<div class="card {{.Total.Level}}"><b>{{printf "%.1f%%" .Total.All}}</b><span>all tiers merged</span></div>
+	<div class="card"><b>{{printf "%.1f%%" .Total.Unit}}</b><span>unit</span></div>
+	<div class="card"><b>{{printf "%.1f%%" .Total.Kernel}}</b><span>kernel</span></div>
+	<div class="card"><b>{{printf "%.1f%%" .Total.E2E}}</b><span>e2e</span></div>
+</div>
+<ul class="tiers">
+	<li><b>unit</b>: <code>go test</code>, with and without the emulator tag</li>
+	<li><b>kernel</b>: the <code>linux/</code> tests as root in QEMU, on each supported kernel</li>
+	<li><b>e2e</b>: the gpuzap binary, built with <code>-cover</code>, driven by every Molecule scenario</li>
+</ul>
+<div class="row head"><span>Package · click to list its files</span><span>Statements</span><span>Unit</span><span>Kernel</span><span>E2E</span><span>All</span></div>
+{{range .Packages}}
+<details>
+	<summary class="row"><span class="name">{{.Name}}</span>{{template "cells" .}}</summary>
+	{{range .Files}}
+	<div class="row file"><span class="name">{{if .Anchor}}<a href="cover.html#{{.Anchor}}">{{.Base}}</a>{{else}}{{.Base}}{{end}}</span>{{template "cells" .}}</div>
+	{{end}}
+</details>
+{{end}}
+<div class="row total"><span>Total</span>{{template "cells" .Total}}</div>
+</body>
+</html>
+{{define "cells" -}}
+<span>{{.Stmts}}</span><span>{{printf "%.1f%%" .Unit}}</span><span>{{printf "%.1f%%" .Kernel}}</span><span>{{printf "%.1f%%" .E2E}}</span>
+<span class="bar {{.Level}}"><i style="--p: {{printf "%.1f%%" .All}}"></i><b>{{printf "%.1f%%" .All}}</b></span>
+{{- end}}
