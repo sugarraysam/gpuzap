@@ -92,7 +92,7 @@ cordoned and drained, but never reset.
 A GPU on a Kubernetes node is held by containers of pods. A pod holding the
 GPU refuses the drain unless `--evict-pods` picks it: `all`, or a label
 selector. `drain` then stops the container through the node's container
-runtime (containerd or CRI-O, over the CRI socket `crictl` uses), and never
+runtime (containerd, the one k3s and RKE2 embed, or CRI-O, over its CRI socket), and never
 touches a pod on another GPU:
 
 ```bash

@@ -16,12 +16,19 @@ var (
 	_ Runtime = crio.Runtime{}
 )
 
+// k3sSocket is the containerd k3s and RKE2 embed: https://github.com/k3s-io/k3s/blob/bd06c36787743a1c805f7b8dcc216d4daac6bb08/pkg/agent/run_linux.go#L15
+const k3sSocket = "/run/k3s/containerd/containerd.sock"
+
 // Detect returns the runtime whose socket exists, containerd first, or nil
 // on a host that runs no Kubernetes.
-func Detect() Runtime {
+func Detect() Runtime { return detect(exists) }
+
+func detect(exists func(string) bool) Runtime {
 	switch {
 	case exists(containerd.Socket):
 		return containerd.New(containerd.Socket)
+	case exists(k3sSocket):
+		return containerd.New(k3sSocket)
 	case exists(crio.Socket):
 		return crio.New(crio.Socket)
 	default:
