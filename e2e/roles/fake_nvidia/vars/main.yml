@@ -1,6 +1,6 @@
 ---
 # The models a profile may name: their PCI device id under vendor 10de and the
-# Model line of the driver's information file (ASSUMPTIONS.md E1 to E3).
+# Model line of the driver's information file (ASSUMPTIONS.md E1 to E3, E21).
 fake_nvidia_models:
   h100-sxm5-80gb:
     pci_device: "0x2330"
@@ -8,6 +8,9 @@ fake_nvidia_models:
   h200-sxm-141gb:
     pci_device: "0x2335"
     name: NVIDIA H200
+  b300-sxm6:
+    pci_device: "0x3182"
+    name: Unknown
 
 # The driver version fake_nvidia reports when a profile names none (E16).
 fake_nvidia_driver: "580.159.03"

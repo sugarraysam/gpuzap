@@ -1,5 +1,8 @@
 # The systemd cgroup driver, as the kubelet uses (e2e/ASSUMPTIONS.md E11).
 version = 3
 
+[grpc]
+  address = "{{ kubernetes_runtime_spec.socket }}"
+
 [plugins.'io.containerd.cri.v1.runtime'.containerd.runtimes.runc.options]
   SystemdCgroup = true

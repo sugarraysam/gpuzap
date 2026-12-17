@@ -82,6 +82,12 @@ make tag VERSION=v0.1.0-alpha          # after that PR merges: git tag -s, push
 - The project is independent: no references to any company's internal
   systems, hosts or tooling, in code, docs, commits or PRs.
 - Tests are table-driven and use testify's `require`.
+- A bug, found on a real host or anywhere else, is fixed in three steps:
+  (1) a test that reproduces it, run and seen failing: an e2e scenario, new or
+  tweaked, wherever the fakes can show it, its fake behaving as the real host
+  did, with that behaviour's `ASSUMPTIONS.md` row; (2) the fix; (3) the same
+  test run again and seen passing. Each bug so makes the fakes closer to real
+  hosts.
 - Comments: none by default; one line when the code cannot carry the *why*.
 
 ## Git

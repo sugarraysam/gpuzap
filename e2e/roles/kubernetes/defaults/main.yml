@@ -1,5 +1,5 @@
 ---
-# containerd, as on most Kubernetes nodes, unless the profile says crio.
+# containerd, as on most Kubernetes nodes, unless the profile names another.
 kubernetes_runtime: "{{ profile.runtime | default('containerd') }}"
 kubernetes_k3s_version: v1.36.7+k3s1
 kubernetes_containerd_version: 2.4.3
@@ -11,9 +11,10 @@ kubernetes_cilium_cli_version: 0.20.3
 # CRI-O and Kubernetes share a minor version, as on a real node.
 kubernetes_crio_minor: v1.36
 kubernetes_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
-kubernetes_sockets:
-  containerd: /run/containerd/containerd.sock
-  crio: /run/crio/crio.sock
-kubernetes_units:
-  containerd: containerd.service
-  crio: crio.service
+# Each runtime a profile may name: its socket, its unit and its install tasks.
+# containerd-k3s is containerd where k3s and RKE2 run their embedded one (E20).
+kubernetes_runtimes:
+  containerd: {socket: /run/containerd/containerd.sock, unit: containerd.service, install: containerd}
+  containerd-k3s: {socket: /run/k3s/containerd/containerd.sock, unit: containerd.service, install: containerd}
+  crio: {socket: /run/crio/crio.sock, unit: crio.service, install: crio}
+kubernetes_runtime_spec: "{{ kubernetes_runtimes[kubernetes_runtime] }}"

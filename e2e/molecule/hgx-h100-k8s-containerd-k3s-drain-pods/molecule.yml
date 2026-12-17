@@ -1,0 +1,6 @@
+---
+ansible:
+  env:
+    E2E_PROFILE: hgx-k8s-containerd-k3s
+    E2E_MODEL: h100-sxm5-80gb
+    E2E_RUN: ^TestPods$$

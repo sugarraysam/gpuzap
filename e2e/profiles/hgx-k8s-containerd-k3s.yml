@@ -1,0 +1,8 @@
+---
+# hgx-k8s with containerd where k3s and RKE2 run their embedded one.
+profile:
+  vendor: nvidia
+  gpus: 8
+  memory_mb: 4096
+  runtime: containerd-k3s
+  roles: [nvidia_host_daemons, kubernetes, gpu_device_plugin]

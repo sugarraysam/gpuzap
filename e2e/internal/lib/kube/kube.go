@@ -29,8 +29,9 @@ const (
 type Runtime struct{ Unit, Scope string }
 
 var runtimes = map[string]Runtime{
-	"containerd": {Unit: "containerd.service", Scope: "/cri-containerd-"},
-	"crio":       {Unit: "crio.service", Scope: "/crio-"},
+	"containerd":     {Unit: "containerd.service", Scope: "/cri-containerd-"},
+	"containerd-k3s": {Unit: "containerd.service", Scope: "/cri-containerd-"},
+	"crio":           {Unit: "crio.service", Scope: "/crio-"},
 }
 
 // Need fails a test the profile gives no Kubernetes node with GPUs, and

@@ -126,6 +126,29 @@ func TestPods(t *testing.T) {
 		require.Equal(t, gpu, kube.PodGPUs(t)[trainer], "the pod keeps its GPU")
 	})
 
+	t.Run("a pod that holds its GPU again before the last uncordon is left running", func(t *testing.T) {
+		gpu, other := restore(t)
+		spare := ""
+		for i := range profile.Get().GPUs {
+			if g := "gpu" + strconv.Itoa(i); g != gpu && g != other {
+				spare = g
+				break
+			}
+		}
+		gpuzap.MustRun(t, "cordon", spare)
+		gpuzap.MustRun(t, "drain", gpu, "--evict-pods", "app=trainer")
+		gpuzap.MustRun(t, "reset", gpu)
+		gpuzap.MustRun(t, "uncordon", gpu)
+		kube.EventuallyPodsHold(t, trainer)
+		before := kube.Restarts(t, "ml", "app=trainer")
+
+		out := gpuzap.MustRun(t, "uncordon", spare)
+		require.Contains(t, out, `msg="pod already holds its GPUs again; leaving it running" pod=ml/trainer-0 container=trainer`)
+		require.Never(t, func() bool { return kube.Restarts(t, "ml", "app=trainer") != before },
+			20*time.Second, 2*time.Second, "the kubelet counts a stop as a crash and backs off")
+		require.Equal(t, gpu, kube.PodGPUs(t)[trainer])
+	})
+
 	t.Run("evicting all pods leaves the pods on other GPUs alone", func(t *testing.T) {
 		gpu, other := restore(t)
 		serverBefore := kube.Restarts(t, "ml", "app=server")
