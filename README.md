@@ -83,8 +83,11 @@ gpuzap drain gpu3 --json 2> >(jq -c 'select(.level == "ERROR")')
 ```
 
 `all` stands for every GPU, and a GPU can be named by its name, UUID or PCI
-address. The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100, H200),
-tried on HGX H100 and H200 hosts with driver 580 and Linux 6.12. A model gpuzap does not know is listed,
+address. `gpuN` is `/dev/nvidiaN`, which need not be nvidia-smi's index N (PCI
+order): a script names GPUs by UUID or PCI address. The `nvidia` backend lists
+any NVIDIA GPU and resets HGX Hopper (H100, H200) and HGX Blackwell (B300),
+tried on HGX H100 and H200 hosts with driver 580 and Linux 6.12 and an HGX B300
+host with driver 580 and Linux 6.8. A model gpuzap does not know is listed,
 cordoned and drained, but never reset.
 
 ## Kubernetes pods
