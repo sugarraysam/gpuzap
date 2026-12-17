@@ -198,6 +198,38 @@ stopped: `gpuzap uncordon all` starts them again, and so does a reboot.
 A reset killed outright leaves its `nvidia-smi` running to the end of the
 reset. It inherited the host lock, so the next run waits for it.
 
+## What the rest of the node sees
+
+gpuzap leaves the other GPUs' workloads running, but a drain touches what
+serves every GPU of the node. Before running it on a production node:
+
+- **Monitoring.** A drain stops DCGM, as a unit or a pod, for every GPU,
+  until the last uncordon: 1 to 3 minutes for one GPU's drain, reset and
+  uncordon. Anything that watches DCGM sees it go away, and a health
+  monitor may act on that, cordon the node or remediate it. Take the node
+  out of such automation first.
+- **Back-off.** Each drain stops the containers of DaemonSets that hold
+  every GPU, such as the device plugin and the DCGM exporter, and each
+  restart under the cordon fails. The kubelet doubles a container's
+  back-off on every failure, up to 5 minutes, and forgets it only after
+  the container has run for 10 minutes
+  ([kubelet](https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#container-restarts)).
+  A second drain of the node within those 10 minutes leaves the device
+  plugin, and the node's allocatable GPUs, down for up to 5 minutes. Space
+  resets of one node, or delete those pods to restart them at once.
+- **Processes that start under the cordon.** A new process in a running
+  container that holds several GPUs sees one fewer while one is cordoned;
+  numbering by index then names other GPUs. A daemon started under the
+  cordon numbers the GPUs it opened, which the DCGM exporter's `gpu`
+  label shows, until it restarts; gpuzap restarts at the last uncordon
+  those it stopped.
+- **Processes that hold every GPU.** A host process that opened every
+  GPU, such as a CUDA tool run with every GPU visible, refuses every GPU's
+  drain until it exits.
+- **`--unload-modules`.** While `nvidia-drm` is out, no container that
+  lists `/dev/dri` nodes starts on any GPU of the node, and loading it
+  again renumbers them (above). From driver 595.44.02 no drain needs it.
+
 ## What gpuzap leaves on the host
 
 | Path | Holds |
