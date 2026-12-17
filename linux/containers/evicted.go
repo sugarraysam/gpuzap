@@ -9,6 +9,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/google/renameio/v2"
@@ -24,6 +25,14 @@ const DefaultEvictedDir = "/run/gpuzap/evicted"
 type Evicted struct {
 	// Dir holds one file per pod container; empty means DefaultEvictedDir.
 	Dir string
+	// Held lists the device files a container holds. When set, Stop records
+	// them and Restart leaves running a container that holds them all again.
+	Held func(ctx context.Context, container string) ([]string, error)
+}
+
+type record struct {
+	gpu.Pod
+	Held []string `json:",omitempty"`
 }
 
 func (e Evicted) dir() string { return cmp.Or(e.Dir, DefaultEvictedDir) }
@@ -40,7 +49,13 @@ func (e Evicted) Stop(ctx context.Context, r Runtime, id string, grace time.Dura
 	}
 	if p := lookup(pods, id); p != nil {
 		p.Labels, p.GracePeriod = nil, grace
-		data, err := json.Marshal(p)
+		rec := record{Pod: *p}
+		if e.Held != nil {
+			if rec.Held, err = e.Held(ctx, id); err != nil {
+				return err
+			}
+		}
+		data, err := json.Marshal(rec)
 		if err != nil {
 			return err
 		}
@@ -56,7 +71,9 @@ func (e Evicted) Stop(ctx context.Context, r Runtime, id string, grace time.Dura
 
 // Restart stops the running container of each recorded pod so the kubelet
 // starts it again. A pod with none starts its next with every GPU once the
-// kubelet's back-off ends, so it is returned Waiting and forgotten.
+// kubelet's back-off ends, so it is returned Waiting and forgotten. A
+// container that holds again every file it held when stopped is returned
+// Reopened and left running: the kubelet counts a stop as a crash.
 func (e Evicted) Restart(ctx context.Context, r Runtime) ([]gpu.Pod, error) {
 	entries, err := os.ReadDir(e.dir())
 	if errors.Is(err, fs.ErrNotExist) || err == nil && len(entries) == 0 {
@@ -80,17 +97,23 @@ func (e Evicted) Restart(ctx context.Context, r Runtime) ([]gpu.Pod, error) {
 			errs = append(errs, err)
 			continue
 		}
-		var p gpu.Pod
-		if err := json.Unmarshal(data, &p); err != nil {
+		var rec record
+		if err := json.Unmarshal(data, &rec); err != nil {
 			errs = append(errs, fmt.Errorf("%s: %w", path, err))
 			continue
 		}
+		p := rec.Pod
 		stopped, found := true, false
 		for id, now := range running {
 			if key(now) != key(p) {
 				continue
 			}
 			found = true
+			if e.reopened(ctx, id, rec.Held) {
+				now.Reopened = true
+				restarted = append(restarted, now)
+				continue
+			}
 			if err := r.StopContainer(ctx, id, p.GracePeriod); err != nil {
 				errs = append(errs, err)
 				stopped = false
@@ -107,4 +130,20 @@ func (e Evicted) Restart(ctx context.Context, r Runtime) ([]gpu.Pod, error) {
 		}
 	}
 	return restarted, errors.Join(errs...)
+}
+
+func (e Evicted) reopened(ctx context.Context, id string, held []string) bool {
+	if e.Held == nil || len(held) == 0 {
+		return false
+	}
+	now, err := e.Held(ctx, id)
+	if err != nil {
+		return false
+	}
+	for _, f := range held {
+		if !slices.Contains(now, f) {
+			return false
+		}
+	}
+	return true
 }

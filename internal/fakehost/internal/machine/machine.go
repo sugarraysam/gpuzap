@@ -37,10 +37,16 @@ type State struct {
 	Cordons      []Cordon
 	Modules      []Module `json:",omitempty"`
 	// Evicted are the pod containers gpuzap stopped.
-	Evicted []gpu.Pod `json:",omitempty"`
+	Evicted []Evicted `json:",omitempty"`
 	// SelfExempt counts the gpuzap runs exempt from the cordon.
 	SelfExempt int `json:",omitempty"`
 	NextPID    int
+}
+
+// Evicted is a pod container gpuzap stopped, and the device files it held.
+type Evicted struct {
+	gpu.Pod
+	Held []string `json:",omitempty"`
 }
 
 // Module is a kernel module, loaded or not.
@@ -264,20 +270,40 @@ func (s *State) Evict(id string) {
 		return
 	}
 	pod := *s.Processes[i].Pod
-	if !slices.ContainsFunc(s.Evicted, func(e gpu.Pod) bool { return e.UID == pod.UID && e.Container == pod.Container }) {
-		s.Evicted = append(s.Evicted, pod)
+	if !slices.ContainsFunc(s.Evicted, func(e Evicted) bool { return e.UID == pod.UID && e.Container == pod.Container }) {
+		s.Evicted = append(s.Evicted, Evicted{Pod: pod, Held: s.heldBy(id)})
 	}
 }
 
+func (s *State) heldBy(container string) []string {
+	var held []string
+	for _, p := range s.Processes {
+		if p.Container != container {
+			continue
+		}
+		for _, path := range p.Paths {
+			if !slices.Contains(held, path) {
+				held = append(held, path)
+			}
+		}
+	}
+	return held
+}
+
 // RestartEvicted stops the running container of each pod gpuzap evicted, so
-// the emulated kubelet starts it again, and forgets them all.
+// the emulated kubelet starts it again, and forgets them all. A container
+// holding again every file it held is left running (ASSUMPTIONS.md A25).
 func (s *State) RestartEvicted() []gpu.Pod {
 	var restarted []gpu.Pod
-	for _, pod := range s.Evicted {
+	for _, e := range s.Evicted {
+		pod := e.Pod
 		i := slices.IndexFunc(s.Processes, func(p Process) bool {
 			return p.Pod != nil && p.Pod.UID == pod.UID && p.Pod.Container == pod.Container
 		})
 		switch {
+		case i >= 0 && !pod.Waiting && len(e.Held) > 0 && holdsAll(s.heldBy(s.Processes[i].Container), e.Held):
+			pod.Reopened = true
+			restarted = append(restarted, pod)
 		case i >= 0 && !pod.Waiting:
 			if s.StopContainer(s.Processes[i].Container) == nil {
 				restarted = append(restarted, pod)
@@ -288,6 +314,15 @@ func (s *State) RestartEvicted() []gpu.Pod {
 	}
 	s.Evicted = nil
 	return restarted
+}
+
+func holdsAll(now, held []string) bool {
+	for _, f := range held {
+		if !slices.Contains(now, f) {
+			return false
+		}
+	}
+	return true
 }
 
 // Persist has nvidia-persistenced open the GPU, as nvidia-smi -pm 1 asks it

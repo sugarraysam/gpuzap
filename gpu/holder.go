@@ -45,6 +45,10 @@ type Pod struct {
 	// no container running: the kubelet starts the next one at the end of
 	// its crash-loop back-off.
 	Waiting bool
+	// Reopened is set by ContainerManager.RestartPods on a pod whose running
+	// container holds again every GPU it held when gpuzap stopped it; it is
+	// left running.
+	Reopened bool
 }
 
 // HolderPolicy is what a vendor's reset requires of the processes holding a GPU.

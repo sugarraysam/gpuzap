@@ -40,6 +40,8 @@ func TestEvicted(t *testing.T) {
 		wantPods     []string
 		wantErr      string
 		wantRecorded bool
+		// held is what each container holds; nil leaves Evicted.Held unset.
+		held map[string][]string
 	}{
 		{
 			name:        "the pod's next container is stopped with the drain's grace period",
@@ -54,6 +56,27 @@ func TestEvicted(t *testing.T) {
 			wantPods:    []string{"trainer-0 waiting"},
 		},
 		{
+			name:        "a container holding again every GPU it held is left running",
+			after:       map[string]gpu.Pod{"c2": trainer, "o1": other},
+			held:        map[string][]string{"c1": {"/dev/nvidia3"}, "c2": {"/dev/nvidia3", "/dev/nvidia4"}},
+			wantStopped: map[string]time.Duration{},
+			wantPods:    []string{"trainer-0 reopened"},
+		},
+		{
+			name:        "a container missing a GPU it held is restarted",
+			after:       map[string]gpu.Pod{"c2": trainer, "o1": other},
+			held:        map[string][]string{"c1": {"/dev/nvidia3", "/dev/nvidia4"}, "c2": {"/dev/nvidia4"}},
+			wantStopped: map[string]time.Duration{"c2": 7 * time.Second},
+			wantPods:    []string{"trainer-0"},
+		},
+		{
+			name:        "a container that held no GPU when stopped is restarted",
+			after:       map[string]gpu.Pod{"c2": trainer, "o1": other},
+			held:        map[string][]string{"c2": {"/dev/nvidia3"}},
+			wantStopped: map[string]time.Duration{"c2": 7 * time.Second},
+			wantPods:    []string{"trainer-0"},
+		},
+		{
 			name:         "a stop the runtime refuses is kept for the next uncordon",
 			after:        map[string]gpu.Pod{"c2": trainer},
 			failing:      "c2",
@@ -65,6 +88,9 @@ func TestEvicted(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			e := containers.Evicted{Dir: t.TempDir()}
+			if tt.held != nil {
+				e.Held = func(_ context.Context, id string) ([]string, error) { return tt.held[id], nil }
+			}
 			r := &stoppingRuntime{pods: map[string]gpu.Pod{"c1": trainer, "o1": other}, stopped: map[string]time.Duration{}}
 			require.NoError(t, e.Stop(t.Context(), r, "c1", 7*time.Second))
 			require.Equal(t, map[string]time.Duration{"c1": 7 * time.Second}, r.stopped)
@@ -81,6 +107,9 @@ func TestEvicted(t *testing.T) {
 			for _, p := range restarted {
 				if p.Waiting {
 					p.Name += " waiting"
+				}
+				if p.Reopened {
+					p.Name += " reopened"
 				}
 				names = append(names, p.Name)
 			}

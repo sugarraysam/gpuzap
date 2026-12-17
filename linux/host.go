@@ -5,6 +5,8 @@ package linux
 import (
 	"context"
 	"errors"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/sugarraysam/gpuzap/gpu"
@@ -84,12 +86,43 @@ func (h Host) StopContainer(ctx context.Context, id string, grace time.Duration)
 	if h.Containers == nil {
 		return errors.New("no Kubernetes container runtime on this host")
 	}
-	return h.Evicted.Stop(ctx, h.Containers, id, grace)
+	return h.evicted().Stop(ctx, h.Containers, id, grace)
 }
 
 func (h Host) RestartPods(ctx context.Context) ([]gpu.Pod, error) {
 	if h.Containers == nil {
 		return nil, nil
 	}
-	return h.Evicted.Restart(ctx, h.Containers)
+	return h.evicted().Restart(ctx, h.Containers)
+}
+
+func (h Host) evicted() containers.Evicted {
+	e := h.Evicted
+	if e.Held == nil {
+		e.Held = h.heldBy
+	}
+	return e
+}
+
+func (h Host) heldBy(ctx context.Context, container string) ([]string, error) {
+	devices, err := h.Devices(ctx)
+	if err != nil {
+		return nil, err
+	}
+	files := make([]gpu.DeviceFile, len(devices))
+	for i, d := range devices {
+		files[i] = d.Info().File
+	}
+	found, err := h.Finder.Holders(ctx, files)
+	if err != nil {
+		return nil, err
+	}
+	var held []string
+	for _, f := range found {
+		same := f.Container != "" && (strings.HasPrefix(container, f.Container) || strings.HasPrefix(f.Container, container))
+		if same && !slices.Contains(held, f.Path) {
+			held = append(held, f.Path)
+		}
+	}
+	return held, nil
 }
