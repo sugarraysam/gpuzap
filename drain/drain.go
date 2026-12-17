@@ -302,7 +302,8 @@ func (h Helper) uncordon(ctx context.Context, devices []gpu.Device) error {
 		if err != nil {
 			return err
 		}
-		for _, k := range kind.All(h.env()) {
+		// In reverse of the drain: units and pods start with the device nodes the modules make.
+		for _, k := range slices.Backward(kind.All(h.env())) {
 			if err := k.Undrain(ctx, last); err != nil {
 				return err
 			}
