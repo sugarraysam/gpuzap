@@ -12,6 +12,7 @@ import (
 	"github.com/sugarraysam/gpuzap/gpu"
 	"github.com/sugarraysam/gpuzap/internal/nvidiadrm"
 	"github.com/sugarraysam/gpuzap/linux"
+	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/devices/blackwell"
 	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/devices/hopper"
 	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/devices/unknown"
 	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/discover"
@@ -51,6 +52,8 @@ func (d devices) Devices(context.Context) ([]gpu.Device, error) {
 		switch {
 		case slices.Contains(hopper.PCIDevices, g.PCIDevice):
 			out = append(out, hopper.New(info, d.smi))
+		case slices.Contains(blackwell.PCIDevices, g.PCIDevice):
+			out = append(out, blackwell.New(info, d.smi))
 		default:
 			out = append(out, unknown.New(info, g, d.smi))
 		}
