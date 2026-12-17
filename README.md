@@ -71,6 +71,17 @@ time=2026-12-15T10:00:01.950Z level=INFO msg=drained gpu=gpu3
 time=2026-12-15T10:00:01.951Z level=INFO msg=took total=1.831s phases.lock=1ms phases.cordon=12ms phases.drain=1.818s
 ```
 
+`--json` makes both parseable: `get` prints JSON on stdout, and the log
+records, a failure included, are JSON lines on stderr (durations in
+nanoseconds):
+
+```bash
+gpuzap get gpus --json | jq -r '.[] | select(.cordoned) | .name'
+gpuzap get holders gpu3 --json | jq '.[] | select(.on_drain == "block")'
+gpuzap get host --json | jq -r '.driver.version'
+gpuzap drain gpu3 --json 2> >(jq -c 'select(.level == "ERROR")')
+```
+
 `all` stands for every GPU, and a GPU can be named by its name, UUID or PCI
 address. The `nvidia` backend lists any NVIDIA GPU and resets HGX Hopper (H100, H200),
 tried on HGX H100 and H200 hosts with driver 580 and Linux 6.12. A model gpuzap does not know is listed,

@@ -26,6 +26,7 @@ type options struct {
 	vendor      string
 	lockTimeout time.Duration
 	logLevel    slog.Level
+	json        bool
 	// extraVendors are vendors only a development build has.
 	extraVendors map[string]func() gpu.Host
 }
@@ -37,7 +38,7 @@ func New(version string) *cobra.Command {
 		Short:         "Cordon, drain and reset GPUs, the way kubectl does for nodes",
 		Version:       version,
 		SilenceUsage:  true,
-		SilenceErrors: false,
+		SilenceErrors: true,
 	}
 	addEmulator(root, o)
 	root.PersistentFlags().StringVar(&o.vendor, "vendor", cmp.Or(os.Getenv("GPUZAP_VENDOR"), "auto"),
@@ -46,6 +47,8 @@ func New(version string) *cobra.Command {
 		"how long cordon, uncordon, drain and reset wait for another gpuzap run to finish; 0 waits forever")
 	root.PersistentFlags().TextVar(&o.logLevel, "log-level", slog.LevelInfo,
 		"what gpuzap logs to stderr: debug, info, warn or error. Results, such as get's tables, go to stdout")
+	root.PersistentFlags().BoolVar(&o.json, "json", false,
+		"print results as JSON on stdout, and log to stderr as JSON lines, an error included")
 	root.AddCommand(
 		newGet(o),
 		newCordon(o), newUncordon(o), newDrain(o), newReset(o),
@@ -105,7 +108,26 @@ func (o *options) helper(cmd *cobra.Command, timeout time.Duration) (drain.Helpe
 }
 
 func (o *options) logger(cmd *cobra.Command) *slog.Logger {
-	return slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), &slog.HandlerOptions{Level: o.logLevel}))
+	opts := &slog.HandlerOptions{Level: o.logLevel}
+	if o.json {
+		return slog.New(slog.NewJSONHandler(cmd.ErrOrStderr(), opts))
+	}
+	return slog.New(slog.NewTextHandler(cmd.ErrOrStderr(), opts))
+}
+
+// Execute runs the command and reports its error on stderr: a JSON record
+// with --json, cobra's "Error: " line without.
+func Execute(ctx context.Context, root *cobra.Command) error {
+	cmd, err := root.ExecuteContextC(ctx)
+	if err == nil {
+		return nil
+	}
+	if asJSON, _ := cmd.Flags().GetBool("json"); asJSON {
+		slog.New(slog.NewJSONHandler(cmd.ErrOrStderr(), nil)).Error(err.Error())
+		return err
+	}
+	cmd.PrintErrln(cmd.ErrPrefix(), err.Error())
+	return err
 }
 
 func selectGPUs(ctx context.Context, host gpu.Host, args []string) ([]gpu.Device, error) {

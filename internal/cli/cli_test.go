@@ -4,6 +4,7 @@ package cli_test
 
 import (
 	"bytes"
+	"encoding/json"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -218,4 +219,110 @@ func TestLogLevelAndStreams(t *testing.T) {
 			require.NotContains(t, stdout, "level=", "logs stay off stdout")
 		})
 	}
+}
+
+func TestJSON(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "emulator.json")
+	gpuzap := func(args string) (stdout, stderr string, err error) {
+		var o, e bytes.Buffer
+		cmd := cli.New("test")
+		cmd.SetOut(&o)
+		cmd.SetErr(&e)
+		cmd.SetArgs(append([]string{"--vendor", "fakehost", "--emulator-state", state}, strings.Fields(args)...))
+		err = cli.Execute(t.Context(), cmd)
+		return o.String(), e.String(), err
+	}
+	for _, args := range []string{
+		"emulator init --gpus 2",
+		"emulator hold gpu1 --pod ml/trainer-0/trainer --labels app=trainer --container 4f1c2a9e8d7b6c5a",
+		"emulator module load nvidia_drm modeset=Y",
+	} {
+		_, _, err := gpuzap(args)
+		require.NoError(t, err, args)
+	}
+
+	tests := []struct {
+		args    string
+		into    any
+		want    any
+		wantLog []map[string]any
+		wantErr string
+	}{
+		{
+			args:    "cordon gpu0 --json",
+			wantLog: []map[string]any{{"level": "INFO", "msg": "cordoned", "gpu": "gpu0"}},
+		},
+		{
+			args: "get gpus --json",
+			into: &[]map[string]any{},
+			want: &[]map[string]any{
+				{"name": "gpu0", "uuid": "GPU-d64dbec7-9f79-444f-4a37-177ddb37b314", "model": "H100 SXM5 80GB", "pci_address": "0000:01:00.0", "reset_group": "0000:01:00.0", "device": "/dev/nvidia0", "ready": true, "cordoned": true},
+				{"name": "gpu1", "uuid": "GPU-2d72d83a-c8c8-0fa5-6921-dc0421b95c56", "model": "H100 SXM5 80GB", "pci_address": "0000:02:00.0", "reset_group": "0000:02:00.0", "device": "/dev/nvidia1", "ready": true, "cordoned": false},
+			},
+		},
+		{
+			args: "get holders gpu1 --json --evict-pods app=trainer",
+			into: &[]map[string]any{},
+			want: &[]map[string]any{
+				{"gpu": "gpu1", "pid": float64(1000), "command": "nvidia-persistenced", "unit": "nvidia-persistenced.service", "on_drain": "keep"},
+				{"gpu": "gpu1", "pid": float64(1001), "command": "nv-hostengine", "unit": "nvidia-dcgm.service", "on_drain": "evict"},
+				{
+					"gpu": "gpu1", "pid": float64(1002), "command": "python", "container": "4f1c2a9e8d7b6c5a", "on_drain": "evict",
+					"pod": map[string]any{"namespace": "ml", "name": "trainer-0", "uid": "uid-trainer-0", "container": "trainer", "labels": map[string]any{"app": "trainer"}},
+				},
+				{
+					"gpu": "gpu1", "module": "nvidia_drm", "on_drain": "block",
+					"note": "nvidia-drm's hold is reset-aware since 595.44.02; this host runs 580.159.03; drain with --unload-modules to unload it",
+				},
+			},
+		},
+		{
+			args: "get host --json",
+			into: &map[string]any{},
+			want: &map[string]any{"kernel": "6.12.94", "driver": map[string]any{"name": "nvidia", "version": "580.159.03", "gates": []any{map[string]any{
+				"name": "nvidia-drm's hold is reset-aware", "since": "595.44.02", "applies": false,
+				"source": "https://github.com/NVIDIA/open-gpu-kernel-modules/blob/2c7bfb47060233bda7c37c8065c0ddcac0d3da05/src/nvidia-modeset/kapi/src/nvkms-kapi.c#L948",
+			}}}},
+		},
+		{
+			args:    "reset gpu7 --json",
+			wantLog: []map[string]any{{"level": "INFO", "msg": "took"}, {"level": "ERROR", "msg": `no GPU "gpu7"`}},
+			wantErr: `no GPU "gpu7"`,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.args, func(t *testing.T) {
+			stdout, stderr, err := gpuzap(tt.args)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			if tt.into != nil {
+				require.NoError(t, json.Unmarshal([]byte(stdout), tt.into), stdout)
+				require.Equal(t, tt.want, tt.into)
+			}
+			var records []map[string]any
+			for line := range strings.Lines(stderr) {
+				var r map[string]any
+				require.NoError(t, json.Unmarshal([]byte(line), &r), line)
+				records = append(records, r)
+			}
+			require.Len(t, records, len(tt.wantLog), stderr)
+			for i, want := range tt.wantLog {
+				for k, v := range want {
+					require.Equal(t, v, records[i][k], stderr)
+				}
+			}
+		})
+	}
+}
+
+func TestExecuteReportsTheError(t *testing.T) {
+	var stderr bytes.Buffer
+	cmd := cli.New("test")
+	cmd.SetErr(&stderr)
+	cmd.SetArgs([]string{"--vendor", "nope", "get", "gpus"})
+	require.Error(t, cli.Execute(t.Context(), cmd))
+	require.Equal(t, "Error: unknown vendor \"nope\": want auto, nvidia, amd, fakehost\n", stderr.String())
 }

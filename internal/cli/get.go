@@ -34,12 +34,12 @@ func newGet(o *options) *cobra.Command {
 			}
 			switch args[0] {
 			case "gpus", "gpu":
-				return getGPUs(cmd, h)
+				return getGPUs(o, cmd, h)
 			case "holders", "holder":
 				pods.apply(&h)
-				return getHolders(cmd, h, args[1:])
+				return getHolders(o, cmd, h, args[1:])
 			case "host":
-				return getHost(cmd, h)
+				return getHost(o, cmd, h)
 			default:
 				return fmt.Errorf("unknown resource %q: want gpus, holders or host", args[0])
 			}
@@ -49,7 +49,7 @@ func newGet(o *options) *cobra.Command {
 	return cmd
 }
 
-func getGPUs(cmd *cobra.Command, h drain.Helper) (err error) {
+func getGPUs(o *options, cmd *cobra.Command, h drain.Helper) (err error) {
 	ctx := cmd.Context()
 	devices, err := h.Host.Devices(ctx)
 	if err != nil {
@@ -75,24 +75,37 @@ func getGPUs(cmd *cobra.Command, h drain.Helper) (err error) {
 		wg.Go(func() { health[i] = d.Health(ctx) })
 	}
 	wg.Wait()
+	rows := make([]gpuView, len(devices))
+	for i, d := range devices {
+		info := d.Info()
+		rows[i] = gpuView{
+			Name: info.Name, UUID: info.UUID, Model: info.Model, PCIAddress: info.PCIAddress,
+			ResetGroup: info.ResetGroup, Device: info.File.Path, Ready: health[i] == nil, Cordoned: cordoned[i],
+		}
+		if health[i] != nil {
+			rows[i].Health = health[i].Error()
+		}
+	}
+	if o.json {
+		return writeJSON(cmd.OutOrStdout(), rows)
+	}
 	return table(cmd.OutOrStdout(), func(w io.Writer) error {
 		fmt.Fprintln(w, "NAME\tSTATUS\tMODEL\tPCI ADDRESS\tRESET GROUP")
-		for i, d := range devices {
-			info := d.Info()
+		for _, r := range rows {
 			status := "Ready"
-			if err := health[i]; err != nil {
-				status = "NotReady(" + err.Error() + ")"
+			if !r.Ready {
+				status = "NotReady(" + r.Health + ")"
 			}
-			if cordoned[i] {
+			if r.Cordoned {
 				status += ",Cordoned"
 			}
-			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", info.Name, status, info.Model, info.PCIAddress, info.ResetGroup)
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", r.Name, status, r.Model, r.PCIAddress, r.ResetGroup)
 		}
 		return nil
 	})
 }
 
-func getHolders(cmd *cobra.Command, h drain.Helper, args []string) error {
+func getHolders(o *options, cmd *cobra.Command, h drain.Helper, args []string) error {
 	ctx := cmd.Context()
 	devices, err := h.Host.Devices(ctx)
 	if err != nil {
@@ -113,6 +126,19 @@ func getHolders(cmd *cobra.Command, h drain.Helper, args []string) error {
 	if err != nil {
 		return err
 	}
+	if o.json {
+		rows := make([]holderView, len(holders))
+		for i, holder := range holders {
+			rows[i] = holderView{
+				GPU: byPath[holder.Path].Name, PID: holder.PID, Command: holder.Command, Unit: holder.Unit,
+				Container: holder.Container, Module: holder.Module, Note: holder.Note, OnDrain: string(h.Classify(holder)),
+			}
+			if p := holder.Pod; p != nil {
+				rows[i].Pod = &podView{Namespace: p.Namespace, Name: p.Name, UID: p.UID, Container: p.Container, Labels: p.Labels}
+			}
+		}
+		return writeJSON(cmd.OutOrStdout(), rows)
+	}
 	return table(cmd.OutOrStdout(), func(w io.Writer) error {
 		fmt.Fprintln(w, "GPU\tPID\tCOMMAND\tUNIT\tCONTAINER\tPOD\tON DRAIN")
 		for _, holder := range holders {
@@ -128,8 +154,15 @@ func getHolders(cmd *cobra.Command, h drain.Helper, args []string) error {
 }
 
 // getHost prints what it read even when the driver is missing, then the error.
-func getHost(cmd *cobra.Command, h drain.Helper) error {
+func getHost(o *options, cmd *cobra.Command, h drain.Helper) error {
 	info, inspectErr := h.Host.Inspect(cmd.Context())
+	if o.json {
+		v := hostView{Kernel: info.Kernel, Driver: driverView{Name: info.Driver.Name, Version: info.Driver.Version, Gates: []gateView{}}}
+		for _, g := range info.Driver.Gates {
+			v.Driver.Gates = append(v.Driver.Gates, gateView{Name: g.Name, Since: g.Since, Applies: g.Applies, Source: g.Source})
+		}
+		return errors.Join(writeJSON(cmd.OutOrStdout(), v), inspectErr)
+	}
 	err := table(cmd.OutOrStdout(), func(w io.Writer) error {
 		fmt.Fprintf(w, "KERNEL\t%s\n", dash(info.Kernel))
 		fmt.Fprintf(w, "DRIVER\t%s\n", dash(strings.TrimSpace(info.Driver.Name+" "+info.Driver.Version)))
