@@ -7,7 +7,9 @@ package fakenvidia
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -48,4 +50,20 @@ func RequireResetOnly(t *testing.T, before []int, reset ...int) {
 func SetHealth(t *testing.T, minor int, health string) {
 	t.Helper()
 	require.NoError(t, os.WriteFile(fmt.Sprintf("/proc/fake_nvidia/%d/health", minor), []byte(health), 0o644))
+}
+
+// Cards maps each fake GPU's PCI address to the DRM card node nvidia_drm gave it.
+func Cards(t *testing.T) map[string]string {
+	t.Helper()
+	links, err := filepath.Glob("/sys/class/drm/card*/device")
+	require.NoError(t, err)
+	cards := map[string]string{}
+	for _, link := range links {
+		target, err := os.Readlink(link)
+		require.NoError(t, err)
+		if card := filepath.Base(filepath.Dir(link)); !strings.Contains(card, "-") {
+			cards[filepath.Base(target)] = card
+		}
+	}
+	return cards
 }

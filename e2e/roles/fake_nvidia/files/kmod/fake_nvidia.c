@@ -21,7 +21,7 @@
 
 #define NV_MAJOR 195
 #define NV_CTL_MINOR 255
-#define MAX_GPUS 8
+#define MAX_GPUS FAKE_NVIDIA_MAX_GPUS
 
 /* The model's PCI id and Model line, from roles/fake_nvidia/vars: E1 to E3. */
 static ushort pci_device;
@@ -54,6 +54,8 @@ struct fake_gpu {
 };
 
 static struct fake_gpu gpu_tab[MAX_GPUS];
+/* The driver's device list, which a probe appends to: E22. */
+static int dev_list[MAX_GPUS];
 static DEFINE_MUTEX(state_lock);
 
 static struct device *root_dev;
@@ -239,6 +241,18 @@ static const struct proc_ops health_ops = {
 	.proc_write = health_write,
 };
 
+/* A reset probes the GPU again, which moves it to the end of the list: E22. */
+static void move_to_end(int minor)
+{
+	int i, j;
+
+	for (i = 0; i < gpus && dev_list[i] != minor; i++)
+		;
+	for (j = i; j < gpus - 1; j++)
+		dev_list[j] = dev_list[j + 1];
+	dev_list[gpus - 1] = minor;
+}
+
 static ssize_t reset_write(struct file *file, const char __user *ubuf, size_t n, loff_t *pos)
 {
 	struct fake_gpu *g = pde_data(file_inode(file));
@@ -255,6 +269,7 @@ static ssize_t reset_write(struct file *file, const char __user *ubuf, size_t n,
 	} else {
 		g->resets++;
 		g->unhealthy = false;
+		move_to_end(g->minor);
 	}
 	mutex_unlock(&state_lock);
 	return ret;
@@ -295,6 +310,19 @@ void fake_nvidia_drm_put(void)
 		atomic_dec(&gpu_tab[i].kernel_clients);
 }
 EXPORT_SYMBOL_GPL(fake_nvidia_drm_put);
+
+/* The GPUs' PCI devices in the driver's list order, as nvidia-drm enumerates them: E22. */
+int fake_nvidia_devices(struct device **devs)
+{
+	int i;
+
+	mutex_lock(&state_lock);
+	for (i = 0; i < gpus; i++)
+		devs[i] = &gpu_tab[dev_list[i]].pdev->dev;
+	mutex_unlock(&state_lock);
+	return gpus;
+}
+EXPORT_SYMBOL_GPL(fake_nvidia_devices);
 
 /* nv_procfs_read_version's first line: E16. */
 static int version_show(struct seq_file *m, void *v)
@@ -447,6 +475,7 @@ static int __init fake_nvidia_init(void)
 		return -EINVAL;
 	for (i = 0; i < gpus; i++) {
 		gpu_tab[i].minor = i;
+		dev_list[i] = i;
 		atomic_set(&gpu_tab[i].holders, 0);
 		atomic_set(&gpu_tab[i].kernel_clients, 0);
 		snprintf(gpu_tab[i].uuid, sizeof(gpu_tab[i].uuid),
