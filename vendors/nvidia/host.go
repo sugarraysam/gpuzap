@@ -53,7 +53,7 @@ func (d devices) Devices(context.Context) ([]gpu.Device, error) {
 		case slices.Contains(hopper.PCIDevices, g.PCIDevice):
 			out = append(out, hopper.New(info, d.smi))
 		case slices.Contains(blackwell.PCIDevices, g.PCIDevice):
-			out = append(out, blackwell.New(info, d.smi))
+			out = append(out, blackwell.New(info, g.PCIDevice, d.smi))
 		default:
 			out = append(out, unknown.New(info, g, d.smi))
 		}

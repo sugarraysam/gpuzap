@@ -4,14 +4,19 @@ package blackwell
 
 import (
 	"context"
+	"maps"
+	"slices"
 
 	"github.com/sugarraysam/gpuzap/gpu"
 	"github.com/sugarraysam/gpuzap/vendors/nvidia/internal/smi"
 )
 
 // PCIDevices are the PCI device ids this package covers, under vendor 10de.
-var PCIDevices = []uint16{
-	0x3182, // B300 SXM6
+var PCIDevices = slices.Sorted(maps.Keys(models))
+
+// models names each device for a driver whose procfs Model reads Unknown (ASSUMPTIONS.md N19).
+var models = map[uint16]string{
+	0x3182: "NVIDIA B300 SXM6",
 }
 
 var _ gpu.Device = Device{}
@@ -21,8 +26,11 @@ type Device struct {
 	smi  smi.Tool
 }
 
-func New(info gpu.DeviceInfo, tool smi.Tool) Device {
+func New(info gpu.DeviceInfo, pciDevice uint16, tool smi.Tool) Device {
 	info.ResetGroup = info.PCIAddress
+	if info.Model == "" || info.Model == "Unknown" {
+		info.Model = models[pciDevice]
+	}
 	return Device{info: info, smi: tool}
 }
 
