@@ -664,6 +664,9 @@ func describe(devices []gpu.Device, holder gpu.Holder) string {
 	case holder.Container != "":
 		s += " in container " + ShortID(holder.Container)
 	}
+	if holder.Note != "" {
+		s += " (" + holder.Note + ")"
+	}
 	return s
 }
 
