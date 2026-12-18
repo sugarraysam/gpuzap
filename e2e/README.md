@@ -46,6 +46,7 @@ Every scenario runs on Ubuntu 24.04 (Linux 6.8) and Ubuntu 26.04 (Linux 7.0).
 |---|---|
 | `h100-sxm5-80gb` | H100 SXM5 80GB, `10de:2330` |
 | `h200-sxm-141gb` | H200 SXM 141GB, `10de:2335` |
+| `b200` | B200, `10de:2901` |
 | `b300-sxm6` | B300 SXM6, `10de:3182`, whose `Model` line reads `Unknown` |
 
 A scenario is named `hgx-<model>-<behaviour>`, so the name says the host, the
@@ -53,19 +54,19 @@ GPU and what is checked; a behaviour that needs Kubernetes starts with `k8s-`.
 Every behaviour runs on every model, except that the other runtimes (CRI-O, containerd at k3s's address) run on H100 alone. CI builds its matrix from the
 `molecule/*/molecule.yml` files.
 
-| Behaviour | Profile | Tests | H100 | H200 | B300 | Checks |
-|---|---|---|---|---|---|---|
-| `no-gpu` | `no-gpu` | `TestNoGPU` | | | | Every command fails with a clear error and leaves no state behind when no GPU driver is loaded. |
-| `discover` | `hgx` | `TestDiscover` | ✓ | ✓ | ✓ | gpuzap finds the eight GPUs, their model, PCI functions, reset groups and device files. |
-| `drain-units` | `hgx` | `TestHostDaemons`, `TestBlockingHolders`, `TestUnitFaults` | ✓ | ✓ | ✓ | Drain stops DCGM and keeps persistenced and Fabric Manager; the last uncordon starts only what drain stopped, and uncordon has persistenced open a GPU it skipped, without a restart; a foreign service, a mapping alone or a bare process blocks a drain, stops nothing and blocks only its GPU; a unit that refuses to stop fails the drain and leaves the GPU cordoned; a unit that fails to start is started by the next uncordon. |
-| `cordon` | `hgx` | `TestCordon*` | ✓ | ✓ | ✓ | A cordon refuses new opens of that GPU alone, by any process or service, and leaves its holders be; uncordon reopens it and unpins the program; a drain killed mid-run leaves its cordon only until the lease lapses; a second run waits for the host lock, or gives up after `--lock-timeout`. |
-| `reset` | `hgx` | `TestReset` | ✓ | ✓ | ✓ | Reset refuses a GPU that is not cordoned or that DCGM still holds, resets the drained GPU alone with persistenced holding it, clears a fault a reset fixes, leaves a GPU that stays broken NotReady and cordoned, and a reset the driver fails resets nothing, leaves the GPU cordoned and succeeds when run again. |
-| `k8s-drain-pods` | `hgx-k8s` | `TestPods` | ✓ | ✓ | ✓ | On containerd: a pod given a GPU by the device plugin refuses a drain unless `--evict-pods` selects it; an evicted container restarts in place, backs off on `EBUSY` while its GPU is cordoned and gets the same GPU back after uncordon, and one that holds its GPU again before the last uncordon is left running; pods on other GPUs are untouched; a pod kept with `--keep-pods` makes the reset refuse; with the container runtime stopped or frozen, a drain refuses and stops nothing. |
-| `k8s-containerd-k3s-drain-pods` | `hgx-k8s-containerd-k3s` | `TestPods` | ✓ | | | The same with containerd where k3s and RKE2 run theirs. |
-| `k8s-crio-drain-pods` | `hgx-k8s-crio` | `TestPods` | ✓ | | | The same on CRI-O, whose crun nests a container's processes one cgroup deeper. |
-| `k8s-operator-drain` | `hgx-k8s-operator` | `TestOperatorLayout` | ✓ | ✓ | ✓ | Each operator pod blocks a drain, which names them all and stops none, unless `--evict-pods` selects every one; then they restart in place on the other GPUs and the GPU resets. |
-| `modeset-reset` | `hgx-modeset` | `TestKernelModule` | ✓ | ✓ | ✓ | On driver 580, nvidia_drm with `modeset=1` holds every GPU: a drain refuses and names `--unload-modules`; with it, the drain unloads nvidia_drm, the GPU resets, and the last uncordon loads nvidia_drm again with `modeset=Y`. |
-| `modeset-595-reset` | `hgx-modeset-595` | `TestKernelModule` | ✓ | ✓ | ✓ | On driver 595.44.02 the same nvidia_drm no longer stops a reset: `get host` shows the gate, and drain and reset go through with nvidia_drm loaded. |
+| Behaviour | Profile | Tests | H100 | H200 | B200 | B300 | Checks |
+|---|---|---|---|---|---|---|---|
+| `no-gpu` | `no-gpu` | `TestNoGPU` | | | | | Every command fails with a clear error and leaves no state behind when no GPU driver is loaded. |
+| `discover` | `hgx` | `TestDiscover` | ✓ | ✓ | ✓ | ✓ | gpuzap finds the eight GPUs, their model, PCI functions, reset groups and device files. |
+| `drain-units` | `hgx` | `TestHostDaemons`, `TestBlockingHolders`, `TestUnitFaults` | ✓ | ✓ | ✓ | ✓ | Drain stops DCGM and keeps persistenced and Fabric Manager; the last uncordon starts only what drain stopped, and uncordon has persistenced open a GPU it skipped, without a restart; a foreign service, a mapping alone or a bare process blocks a drain, stops nothing and blocks only its GPU; a unit that refuses to stop fails the drain and leaves the GPU cordoned; a unit that fails to start is started by the next uncordon. |
+| `cordon` | `hgx` | `TestCordon*` | ✓ | ✓ | ✓ | ✓ | A cordon refuses new opens of that GPU alone, by any process or service, and leaves its holders be; uncordon reopens it and unpins the program; a drain killed mid-run leaves its cordon only until the lease lapses; a second run waits for the host lock, or gives up after `--lock-timeout`. |
+| `reset` | `hgx` | `TestReset` | ✓ | ✓ | ✓ | ✓ | Reset refuses a GPU that is not cordoned or that DCGM still holds, resets the drained GPU alone with persistenced holding it, clears a fault a reset fixes, leaves a GPU that stays broken NotReady and cordoned, and a reset the driver fails resets nothing, leaves the GPU cordoned and succeeds when run again. |
+| `k8s-drain-pods` | `hgx-k8s` | `TestPods` | ✓ | ✓ | ✓ | ✓ | On containerd: a pod given a GPU by the device plugin refuses a drain unless `--evict-pods` selects it; an evicted container restarts in place, backs off on `EBUSY` while its GPU is cordoned and gets the same GPU back after uncordon, and one that holds its GPU again before the last uncordon is left running; pods on other GPUs are untouched; a pod kept with `--keep-pods` makes the reset refuse; with the container runtime stopped or frozen, a drain refuses and stops nothing. |
+| `k8s-containerd-k3s-drain-pods` | `hgx-k8s-containerd-k3s` | `TestPods` | ✓ | | | | The same with containerd where k3s and RKE2 run theirs. |
+| `k8s-crio-drain-pods` | `hgx-k8s-crio` | `TestPods` | ✓ | | | | The same on CRI-O, whose crun nests a container's processes one cgroup deeper. |
+| `k8s-operator-drain` | `hgx-k8s-operator` | `TestOperatorLayout` | ✓ | ✓ | ✓ | ✓ | Each operator pod blocks a drain, which names them all and stops none, unless `--evict-pods` selects every one; then they restart in place on the other GPUs and the GPU resets. |
+| `modeset-reset` | `hgx-modeset` | `TestKernelModule` | ✓ | ✓ | ✓ | ✓ | On driver 580, nvidia_drm with `modeset=1` holds every GPU: a drain refuses and names `--unload-modules`; with it, the drain unloads nvidia_drm, the GPU resets, and the last uncordon loads nvidia_drm again with `modeset=Y`. |
+| `modeset-595-reset` | `hgx-modeset-595` | `TestKernelModule` | ✓ | ✓ | ✓ | ✓ | On driver 595.44.02 the same nvidia_drm no longer stops a reset: `get host` shows the gate, and drain and reset go through with nvidia_drm loaded. |
 
 The tests come in layers, each needing more of the host than the one before;
 each layer is a Go package, and its tests only use the `internal/lib` packages:

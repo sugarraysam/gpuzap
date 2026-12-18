@@ -1,5 +1,5 @@
-// Package blackwell is an HGX Blackwell GPU (B300 SXM6). Its NVSwitches sit
-// behind a bridge, not on the host's PCIe, and it resets one GPU alone (ASSUMPTIONS.md N19).
+// Package blackwell is an HGX Blackwell GPU (B200, B300 SXM6). Its NVSwitches sit
+// behind a bridge, not on the host's PCIe, and it resets one GPU alone (ASSUMPTIONS.md N19, N20).
 package blackwell
 
 import (
@@ -16,6 +16,7 @@ var PCIDevices = slices.Sorted(maps.Keys(models))
 
 // models names each device for a driver whose procfs Model reads Unknown (ASSUMPTIONS.md N19).
 var models = map[uint16]string{
+	0x2901: "NVIDIA B200",
 	0x3182: "NVIDIA B300 SXM6",
 }
 
