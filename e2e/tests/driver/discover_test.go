@@ -24,6 +24,7 @@ var nvidiaModels = map[string]struct {
 }{
 	"h100-sxm5-80gb": {pciDevice: "0x2330", name: "NVIDIA H100 80GB HBM3"},
 	"h200-sxm-141gb": {pciDevice: "0x2335", name: "NVIDIA H200"},
+	"b200":           {pciDevice: "0x2901", name: "NVIDIA B200"},
 	"b300-sxm6":      {pciDevice: "0x3182", name: "NVIDIA B300 SXM6"},
 }
 

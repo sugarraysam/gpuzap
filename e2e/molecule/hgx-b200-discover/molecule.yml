@@ -1,0 +1,6 @@
+---
+ansible:
+  env:
+    E2E_PROFILE: hgx
+    E2E_MODEL: b200
+    E2E_RUN: ^TestDiscover(JSON)?$$
