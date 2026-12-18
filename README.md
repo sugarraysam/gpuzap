@@ -168,7 +168,19 @@ gpuzap drain gpu3 --unload-modules && gpuzap reset gpu3 && gpuzap uncordon gpu3
 ```
 
 While the module is out it is out for every GPU: a container started then
-whose spec lists `/dev/dri` devices gets none.
+whose spec lists `/dev/dri` devices gets none. The last `uncordon` loads it
+before it starts units and pods again, so they see the nodes.
+
+A reset moves the GPU to the end of the driver's device list, and loading
+`nvidia-drm` numbers `/dev/dri/card*` and `renderD*` in that order: the
+reset GPU gets the last nodes, and the GPUs after it shift down.
+`/dev/nvidiaN` and `nvidia-smi` indices stay. CUDA never opens `/dev/dri`,
+so CUDA workloads see no change. A graphics, EGL or Vulkan container
+created later from a CDI spec written before the reset gets another GPU's
+nodes until the spec's owner writes it again; gpuzap leaves CDI specs alone.
+
+A host that runs only CUDA needs neither `nvidia-drm` nor `modeset=1`.
+Without them nothing holds the GPUs, and no drain unloads a module.
 
 ## When a run fails or is interrupted
 
