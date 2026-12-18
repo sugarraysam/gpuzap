@@ -35,6 +35,10 @@ make generate          # rebuild the eBPF objects after editing a *.bpf.c
 A release is a signed `v*` tag on `main` whose section is in `CHANGELOG.md`.
 git-cliff drafts that section from the `feat`, `fix` and `perf` subjects
 (`make changelog` previews it); a maintainer edits it in the release PR.
+Only the owner can push, move or delete a `v*` tag (the `release tags`
+ruleset), and releases are immutable: GoReleaser publishes its draft once
+every asset is up, and nothing changes after. A bad release is fixed by
+the next version, never by retagging.
 
 ```bash
 make release-pr VERSION=v0.1.0-alpha   # or patch, minor, major, auto
