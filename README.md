@@ -185,15 +185,17 @@ Without them nothing holds the GPUs, and no drain unloads a module.
 
 ## Exit codes
 
-| Code | Meaning |
-|---|---|
-| 0 | Done. |
-| 1 | Any other error; the log says what happened. |
-| 2 | Usage: an unknown flag, or a GPU the host does not have. Nothing changed. |
-| 3 | Stopped before resetting anything: a holder refused the drain, or the GPUs are not drained, not all of their reset group, or of a model gpuzap cannot reset. A drain leaves its GPUs cordoned. |
-| 4 | The reset or the health check after it failed. The GPUs stay cordoned, in an unknown state. |
-| 5 | The uncordon failed. The GPUs may still be cordoned. |
-| 7 | Another gpuzap run held the host lock past `--lock-timeout`. Nothing changed. |
+Each code has a short name, which the source uses too (`internal/cli/exit.go`).
+
+| Code | Name | Meaning |
+|---|---|---|
+| 0 | `OK` | Done. |
+| 1 | `ErrorGeneric` | Any other error; the log says what happened. |
+| 2 | `ErrorUsage` | An unknown flag, or a GPU the host does not have. Nothing changed. |
+| 3 | `ErrorRefused` | Stopped before resetting anything: a holder refused the drain, or the GPUs are not drained, not all of their reset group, or of a model gpuzap cannot reset. A drain leaves its GPUs cordoned. |
+| 4 | `ErrorReset` | The reset or the health check after it failed. The GPUs stay cordoned, in an unknown state. |
+| 5 | `ErrorUncordon` | The uncordon failed. The GPUs may still be cordoned. |
+| 7 | `ErrorLocked` | Another gpuzap run held the host lock past `--lock-timeout`. Nothing changed. |
 
 ## When a run fails or is interrupted
 
