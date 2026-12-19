@@ -2,6 +2,7 @@ package drain_test
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -753,6 +754,7 @@ func TestInterrupted(t *testing.T) {
 		name         string
 		host         func(fakehost.Host) gpu.Host
 		drained      bool
+		lease        time.Duration
 		run          func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error
 		wantErr      string
 		wantCordoned []string
@@ -785,6 +787,8 @@ func TestInterrupted(t *testing.T) {
 		{
 			name: "a reset with a drain interrupted in the reset leaves the GPU cordoned",
 			host: func(h fakehost.Host) gpu.Host { return hungReset{h} },
+			// Long enough that a late renewal under -race cannot lapse it before the reset.
+			lease: time.Second,
 			run: func(ctx context.Context, h drain.Helper, g []gpu.Device) error {
 				return h.Reset(ctx, g, drain.ResetOptions{Drain: true})
 			},
@@ -800,7 +804,7 @@ func TestInterrupted(t *testing.T) {
 			e.view = honorsCtx{tt.host(e.host)}
 			h := e.helper()
 			h.Pods = drain.PodPolicy{Evict: labels.Everything()}
-			h.Lease = 30 * time.Millisecond
+			h.Lease = cmp.Or(tt.lease, 30*time.Millisecond)
 			if tt.drained {
 				require.NoError(t, h.Drain(t.Context(), e.gpus("gpu3"), false))
 			}
