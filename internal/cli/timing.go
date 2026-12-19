@@ -13,7 +13,7 @@ import (
 type timings struct {
 	start  time.Time
 	phases []any
-	failed string
+	failed drain.Phase
 }
 
 func timeRun(h *drain.Helper) *timings {
@@ -25,7 +25,7 @@ func timeRun(h *drain.Helper) *timings {
 			took := time.Since(start).Round(time.Millisecond)
 			t.phases = append(t.phases, slog.Duration(string(p), took))
 			if err != nil {
-				t.failed = string(p)
+				t.failed = p
 				h.Log.Debug("phase failed", "phase", p, "took", took, "err", err)
 				return
 			}

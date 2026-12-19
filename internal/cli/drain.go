@@ -36,9 +36,11 @@ func onGPUs(o *options, cmd *cobra.Command, args []string, r run, op gpuOp) erro
 		return op(cmd, h, gpus)
 	}
 	if r.dryRun {
-		return selected(h)
+		err = selected(h)
+	} else {
+		err = h.WithLock(cmd.Context(), selected)
 	}
-	return h.WithLock(cmd.Context(), selected)
+	return classify(t.failed, err)
 }
 
 func newCordon(o *options) *cobra.Command {
