@@ -104,7 +104,7 @@ reopens a broken GPU: uncordon them once you are done.`,
 		Example: "  gpuzap drain gpu3 && gpuzap reset gpu3 && gpuzap uncordon gpu3",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return onGPUs(o, cmd, args, run{dryRun: dryRun, timed: true}, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
-				return h.Reset(cmd.Context(), gpus, dryRun)
+				return h.Reset(cmd.Context(), gpus, drain.ResetOptions{DryRun: dryRun})
 			})
 		},
 	}
