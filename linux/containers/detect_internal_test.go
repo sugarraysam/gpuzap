@@ -32,19 +32,23 @@ func TestDetect(t *testing.T) {
 	}
 }
 
-func TestResolveWithoutARuntime(t *testing.T) {
+func TestResolveNotesAContainerNoRuntimeRuns(t *testing.T) {
+	idle := &stubRuntime{pods: map[string]gpu.Pod{}}
 	tests := []struct {
 		name     string
+		runtime  Runtime
 		kubelet  bool
 		wantNote string
 	}{
-		{name: "on a Kubernetes node, the runtime is down", kubelet: true, wantNote: RuntimeDown},
+		{name: "on a Kubernetes node, no runtime", kubelet: true, wantNote: RuntimeDown},
+		{name: "on a Kubernetes node, only a runtime that does not run it", runtime: idle, kubelet: true, wantNote: RuntimeDown},
 		{name: "off Kubernetes, a container is just a container"},
+		{name: "off Kubernetes, with a runtime that does not run it", runtime: idle},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			holders := []gpu.Holder{{Unit: "nvidia-dcgm.service"}, {Container: "0123456789abcdef"}}
-			require.NoError(t, resolve(t.Context(), nil, holders, tt.kubelet))
+			require.NoError(t, resolve(t.Context(), tt.runtime, holders, tt.kubelet))
 			require.Empty(t, holders[0].Note)
 			require.Equal(t, tt.wantNote, holders[1].Note)
 			require.Nil(t, holders[1].Pod)

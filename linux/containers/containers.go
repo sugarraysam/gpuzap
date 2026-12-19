@@ -57,13 +57,13 @@ func exists(path string) bool {
 // whether or not its container runtime runs.
 const kubeletDir = "/var/lib/kubelet"
 
-// RuntimeDown is the Note of a container holder on a Kubernetes node whose
-// container runtime gpuzap found no socket of.
+// RuntimeDown is the Note of a container holder on a Kubernetes node that no
+// container runtime gpuzap found runs.
 const RuntimeDown = "no container runtime answers on this Kubernetes node: is containerd or CRI-O running?"
 
 // Resolve sets the Pod of every holder whose container belongs to a pod. It
-// asks r only when a holder runs in a container; r may be nil, and on a
-// Kubernetes node each container holder then gets RuntimeDown as its Note.
+// asks r only when a holder runs in a container; r may be nil. On a
+// Kubernetes node, a container holder no runtime runs gets RuntimeDown as its Note.
 func Resolve(ctx context.Context, r Runtime, holders []gpu.Holder) error {
 	return resolve(ctx, r, holders, exists(kubeletDir))
 }
@@ -72,20 +72,18 @@ func resolve(ctx context.Context, r Runtime, holders []gpu.Holder, kubelet bool)
 	if !inContainer(holders) {
 		return nil
 	}
-	if r == nil {
-		for i := range holders {
-			if kubelet && holders[i].Container != "" {
-				holders[i].Note = RuntimeDown
-			}
+	var pods map[string]gpu.Pod
+	if r != nil {
+		var err error
+		if pods, err = r.Pods(ctx); err != nil {
+			return fmt.Errorf("find the pods of the containers holding the devices: %w", err)
 		}
-		return nil
-	}
-	pods, err := r.Pods(ctx)
-	if err != nil {
-		return fmt.Errorf("find the pods of the containers holding the devices: %w", err)
 	}
 	for i := range holders {
 		holders[i].Pod = lookup(pods, holders[i].Container)
+		if kubelet && holders[i].Container != "" && holders[i].Pod == nil {
+			holders[i].Note = RuntimeDown
+		}
 	}
 	return nil
 }

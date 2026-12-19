@@ -49,16 +49,8 @@ func TestRuntimes(t *testing.T) {
 			wantStopped: [2][]string{nil, {"c1"}},
 		},
 		{
-			name:        "a runtime that does not answer is left out",
-			idle:        &stubRuntime{err: down},
-			kube:        &stubRuntime{pods: map[string]gpu.Pod{"c1": trainer}},
-			stop:        "c1",
-			wantPods:    map[string]gpu.Pod{"c1": trainer},
-			wantStopped: [2][]string{nil, {"c1"}},
-		},
-		{
-			name:        "no runtime answers",
-			idle:        &stubRuntime{err: down},
+			name:        "a runtime that does not answer fails the lookup",
+			idle:        &stubRuntime{pods: map[string]gpu.Pod{}},
 			kube:        &stubRuntime{err: down},
 			stop:        "c1",
 			wantErr:     "connection refused",

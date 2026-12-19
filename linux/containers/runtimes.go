@@ -13,20 +13,15 @@ import (
 // runtimes is every container runtime of a node that runs more than one.
 type runtimes []Runtime
 
-// Pods merges the pods of every runtime that answers, and fails only when none does.
+// Pods merges the pods of every runtime, and fails if any does not answer.
 func (rs runtimes) Pods(ctx context.Context) (map[string]gpu.Pod, error) {
 	all := map[string]gpu.Pod{}
-	var errs []error
 	for _, r := range rs {
 		pods, err := r.Pods(ctx)
 		if err != nil {
-			errs = append(errs, err)
-			continue
+			return nil, err
 		}
 		maps.Copy(all, pods)
-	}
-	if len(errs) == len(rs) {
-		return nil, errors.Join(errs...)
 	}
 	return all, nil
 }
