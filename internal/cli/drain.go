@@ -91,23 +91,3 @@ func newDrain(o *options) *cobra.Command {
 	cmd.Flags().DurationVar(&timeout, "timeout", 30*time.Second, "how long to wait for holders to let go")
 	return cmd
 }
-
-func newReset(o *options) *cobra.Command {
-	var dryRun bool
-	cmd := &cobra.Command{
-		Use:   "reset GPU... | all",
-		Short: "Reset drained GPUs and check their health; they stay cordoned until uncordon",
-		Long: `Reset resets the GPUs and checks their health. Each GPU must be cordoned and
-held by nothing but the vendor's daemons, as drain leaves it; otherwise reset
-refuses and changes nothing. The GPUs stay cordoned, so a failed reset never
-reopens a broken GPU: uncordon them once you are done.`,
-		Example: "  gpuzap drain gpu3 && gpuzap reset gpu3 && gpuzap uncordon gpu3",
-		RunE: func(cmd *cobra.Command, args []string) error {
-			return onGPUs(o, cmd, args, run{dryRun: dryRun, timed: true}, func(cmd *cobra.Command, h drain.Helper, gpus []gpu.Device) error {
-				return h.Reset(cmd.Context(), gpus, drain.ResetOptions{DryRun: dryRun})
-			})
-		},
-	}
-	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "check the GPUs could be reset, and change nothing")
-	return cmd
-}

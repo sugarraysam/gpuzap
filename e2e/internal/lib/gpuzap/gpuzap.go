@@ -6,6 +6,7 @@ package gpuzap
 
 import (
 	"encoding/json"
+	"errors"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -20,6 +21,17 @@ func Run(t *testing.T, args ...string) (string, error) {
 	out, err := exec.Command("gpuzap", args...).CombinedOutput()
 	t.Logf("gpuzap %s\n%s", strings.Join(args, " "), out)
 	return string(out), err
+}
+
+// ExitCode is the status a Run that returned err exited with.
+func ExitCode(t *testing.T, err error) int {
+	t.Helper()
+	if err == nil {
+		return 0
+	}
+	exit, ok := errors.AsType[*exec.ExitError](err)
+	require.True(t, ok, "gpuzap did not run: %v", err)
+	return exit.ExitCode()
 }
 
 // MustRun is Run for a run that has to succeed.

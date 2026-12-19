@@ -94,6 +94,87 @@ func TestPodScenario(t *testing.T) {
 	})
 }
 
+func TestResetDrainScenario(t *testing.T) {
+	run(t, []step{
+		{args: "emulator init --gpus 4", want: []string{"emulating 4 x h100"}},
+		{args: "emulator hold gpu2 --pod ml/trainer-0/trainer", want: []string{"pid 1002 holds gpu2"}},
+		{args: "reset gpu2 --evict-pods all", wantErr: "--evict-pods needs --drain", wantCode: cli.ErrorUsage},
+		{args: "reset gpu2 --drain", wantErr: "cannot drain: gpu2 held by pid 1002 (python) in pod ml/trainer-0 container trainer", wantCode: cli.ErrorRefused},
+		{args: "get gpus", want: []string{"gpu2   Ready    "}},
+		{args: "reset gpu2 --drain --evict-pods all --dry-run", want: []string{`pod=ml/trainer-0 container=trainer dry_run=true`, `msg="would reset" gpus=[gpu2] dry_run=true`}},
+		{args: "get gpus", want: []string{"gpu2   Ready    "}},
+		{args: "reset gpu2 --drain --evict-pods all", want: []string{
+			"msg=cordoned gpu=gpu2", "msg=drained gpu=gpu2", "msg=reset gpus=[gpu2]", "msg=uncordoned gpu=gpu2",
+			" phases.lock=", " phases.cordon=", " phases.drain=", " phases.reset=", " phases.health=", " phases.uncordon=",
+		}},
+		{args: "get gpus", want: []string{"gpu2   Ready    "}},
+		{args: "emulator fault gpu1 --broken", want: []string{"gpu1 faulted"}},
+		{args: "reset gpu1 --drain", wantErr: "gpu1 unhealthy after reset: emulated fault", wantCode: cli.ErrorReset},
+		{args: "get gpus", want: []string{"gpu1   NotReady(emulated fault),Cordoned"}},
+	})
+}
+
+func TestResetAfterReset(t *testing.T) {
+	tests := []struct {
+		name         string
+		after        []string
+		wantErr      string
+		wantCode     cli.Code
+		wantOut      []string
+		wantCordoned bool
+	}{
+		{
+			name:    "gets the GPUs, then the GPU reopens",
+			after:   []string{"--after-reset", `echo "$GPUZAP_GPUS|$GPUZAP_UUIDS|$GPUZAP_PCI_ADDRESSES"`},
+			wantOut: []string{`msg="ran the after-reset command"`, "output=gpu1|GPU-2d72d83a-c8c8-0fa5-6921-dc0421b95c56|0000:02:00.0\n", "phases.after_reset="},
+		},
+		{
+			name:         "a failed command leaves the GPU cordoned",
+			after:        []string{"--after-reset", "echo no record; exit 9"},
+			wantErr:      "--after-reset: exit status 9: no record",
+			wantCode:     cli.ErrorAfterReset,
+			wantCordoned: true,
+		},
+		{
+			name:         "a command that runs too long is stopped",
+			after:        []string{"--after-reset", "sleep 5", "--after-reset-timeout", "100ms"},
+			wantErr:      "--after-reset: timed out after 100ms",
+			wantCode:     cli.ErrorAfterReset,
+			wantCordoned: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			state := filepath.Join(t.TempDir(), "emulator.json")
+			gpuzap := func(args ...string) (string, error) {
+				var out bytes.Buffer
+				cmd := cli.New("test")
+				cmd.SetOut(&out)
+				cmd.SetErr(&out)
+				cmd.SetArgs(append([]string{"--vendor", "fakehost", "--emulator-state", state}, args...))
+				err := cmd.ExecuteContext(t.Context())
+				return out.String(), err
+			}
+			_, err := gpuzap("emulator", "init", "--gpus", "2")
+			require.NoError(t, err)
+
+			out, err := gpuzap(append([]string{"reset", "gpu1", "--drain"}, tt.after...)...)
+			if tt.wantErr != "" {
+				require.ErrorContains(t, err, tt.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, tt.wantCode, cli.ExitCode(err))
+			for _, want := range tt.wantOut {
+				require.Contains(t, out, want)
+			}
+			gpus, err := gpuzap("get", "gpus")
+			require.NoError(t, err)
+			require.Equal(t, tt.wantCordoned, strings.Contains(gpus, "Cordoned"), gpus)
+		})
+	}
+}
+
 func TestDriverContainerScenario(t *testing.T) {
 	const driver = "--pod gpu-operator/nvidia-driver-daemonset-x/nvidia-driver"
 	run(t, []step{
