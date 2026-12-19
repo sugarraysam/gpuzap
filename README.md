@@ -52,7 +52,7 @@ gpuzap uncordon gpu3               # reopen gpu3; the last uncordon starts what 
 ```
 
 Each command does one thing and refuses when it cannot, so a script chains
-them and decides what to do on failure:
+them and decides what to do on failure from the [exit code](#exit-codes):
 
 ```bash
 gpuzap drain gpu3 && gpuzap reset gpu3 && gpuzap uncordon gpu3
@@ -182,6 +182,20 @@ nodes until the spec's owner writes it again; gpuzap leaves CDI specs alone.
 
 A host that runs only CUDA needs neither `nvidia-drm` nor `modeset=1`.
 Without them nothing holds the GPUs, and no drain unloads a module.
+
+## Exit codes
+
+Each code has a short name, which the source uses too (`internal/cli/exit.go`).
+
+| Code | Name | Meaning |
+|---|---|---|
+| 0 | `OK` | Done. |
+| 1 | `ErrorGeneric` | Any other error; the log says what happened. |
+| 2 | `ErrorUsage` | An unknown flag, or a GPU the host does not have. Nothing changed. |
+| 3 | `ErrorRefused` | Stopped before resetting anything: a holder refused the drain, or the GPUs are not drained, not all of their reset group, or of a model gpuzap cannot reset. A drain leaves its GPUs cordoned. |
+| 4 | `ErrorReset` | The reset or the health check after it failed. The GPUs stay cordoned, in an unknown state. |
+| 5 | `ErrorUncordon` | The uncordon failed. The GPUs may still be cordoned. |
+| 7 | `ErrorLocked` | Another gpuzap run held the host lock past `--lock-timeout`. Nothing changed. |
 
 ## When a run fails or is interrupted
 

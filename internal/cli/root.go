@@ -40,6 +40,7 @@ func New(version string) *cobra.Command {
 		SilenceUsage:  true,
 		SilenceErrors: true,
 	}
+	root.SetFlagErrorFunc(func(_ *cobra.Command, err error) error { return usage(err) })
 	addEmulator(root, o)
 	root.PersistentFlags().StringVar(&o.vendor, "vendor", cmp.Or(os.Getenv("GPUZAP_VENDOR"), "auto"),
 		"GPU vendor: auto (the loaded driver's), "+strings.Join(o.vendors(), ", ")+" ($GPUZAP_VENDOR)")
@@ -135,5 +136,6 @@ func selectGPUs(ctx context.Context, host gpu.Host, args []string) ([]gpu.Device
 	if err != nil {
 		return nil, err
 	}
-	return drain.Select(all, args)
+	gpus, err := drain.Select(all, args)
+	return gpus, usage(err)
 }
