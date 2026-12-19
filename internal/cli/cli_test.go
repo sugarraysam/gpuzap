@@ -185,7 +185,7 @@ func run(t *testing.T, steps []step) {
 	}
 }
 
-func TestLockTimeoutExits7(t *testing.T) {
+func TestLockTimeoutExitsLocked(t *testing.T) {
 	state := filepath.Join(t.TempDir(), "emulator.json")
 	gpuzap := func(args string) error {
 		cmd := cli.New("test")

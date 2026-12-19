@@ -81,20 +81,18 @@ func (f PhaseFunc) StartPhase(ctx context.Context, phase Phase, devices []gpu.De
 }
 
 // Phase is one step of a run: a drain takes lock, cordon and drain; a reset
-// takes lock, reset, health and after_reset, and with ResetOptions.Drain
+// takes lock, reset and health, and with ResetOptions.Drain
 // cordon and drain before them and uncordon after; an uncordon takes lock
 // and uncordon.
 type Phase string
 
 const (
-	PhaseLock   Phase = "lock"
-	PhaseCordon Phase = "cordon"
-	PhaseDrain  Phase = "drain"
-	PhaseReset  Phase = "reset"
-	PhaseHealth Phase = "health"
-	// PhaseAfterReset is ResetOptions.AfterReset running.
-	PhaseAfterReset Phase = "after_reset"
-	PhaseUncordon   Phase = "uncordon"
+	PhaseLock     Phase = "lock"
+	PhaseCordon   Phase = "cordon"
+	PhaseDrain    Phase = "drain"
+	PhaseReset    Phase = "reset"
+	PhaseHealth   Phase = "health"
+	PhaseUncordon Phase = "uncordon"
 )
 
 func (h Helper) phase(ctx context.Context, p Phase, devices []gpu.Device, run func(context.Context) error) error {
@@ -470,9 +468,6 @@ type ResetOptions struct {
 	// the reset, it uncordons the devices it cordoned, which restarts what it
 	// stopped; a failed reset leaves them cordoned.
 	Drain bool
-	// AfterReset runs after a good reset, with the devices still cordoned and
-	// the host lock held. Its error leaves them cordoned.
-	AfterReset func(ctx context.Context, devices []gpu.Device) error
 }
 
 // Reset resets the devices and checks their health. Without opts.Drain, each
@@ -493,14 +488,9 @@ func (h Helper) Reset(ctx context.Context, devices []gpu.Device, opts ResetOptio
 	case opts.DryRun:
 		return h.reset(ctx, devices, true)
 	case opts.Drain:
-		return h.locked(ctx, func() error { return h.drainReset(ctx, devices, opts.AfterReset) })
+		return h.locked(ctx, func() error { return h.drainReset(ctx, devices) })
 	default:
-		return h.locked(ctx, func() error {
-			if err := h.reset(ctx, devices, false); err != nil {
-				return err
-			}
-			return h.afterReset(ctx, devices, opts.AfterReset)
-		})
+		return h.locked(ctx, func() error { return h.reset(ctx, devices, false) })
 	}
 }
 
@@ -522,7 +512,7 @@ func (h Helper) reset(ctx context.Context, devices []gpu.Device, dryRun bool) er
 	return nil
 }
 
-func (h Helper) drainReset(ctx context.Context, devices []gpu.Device, after func(context.Context, []gpu.Device) error) error {
+func (h Helper) drainReset(ctx context.Context, devices []gpu.Device) error {
 	if err := h.resettable(ctx, devices); err != nil {
 		return err
 	}
@@ -544,9 +534,6 @@ func (h Helper) drainReset(ctx context.Context, devices []gpu.Device, after func
 		return err
 	}
 	h.log().Info("reset", "gpus", nameList(devices))
-	if err := h.afterReset(ctx, devices, after); err != nil {
-		return err
-	}
 	return restore(ctx, func(ctx context.Context) error { return h.uncordon(ctx, devices) })
 }
 
@@ -560,13 +547,6 @@ func (h Helper) reopen(ctx context.Context, ours []gpu.Device, settle func(conte
 		}
 		return errors.Join(cause, err)
 	})
-}
-
-func (h Helper) afterReset(ctx context.Context, devices []gpu.Device, after func(context.Context, []gpu.Device) error) error {
-	if after == nil {
-		return nil
-	}
-	return h.phase(ctx, PhaseAfterReset, devices, func(ctx context.Context) error { return after(ctx, devices) })
 }
 
 // resettable checks what a reset needs whether or not the devices are drained.
