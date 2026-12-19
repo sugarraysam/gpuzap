@@ -258,38 +258,33 @@ func TestResetWithDrain(t *testing.T) {
 		return func(e *emulator) { require.NoError(e.t, e.helper().Cordon(e.t.Context(), e.gpus(names...))) }
 	}
 	blocked := func(e *emulator) { e.workload("gpu3") }
-	hookFailed := errors.New("hook failed")
-	all := []drain.Phase{drain.PhaseLock, drain.PhaseCordon, drain.PhaseDrain, drain.PhaseReset, drain.PhaseHealth, drain.PhaseAfterReset, drain.PhaseUncordon}
+	all := []drain.Phase{drain.PhaseLock, drain.PhaseCordon, drain.PhaseDrain, drain.PhaseReset, drain.PhaseHealth, drain.PhaseUncordon}
 	tests := []struct {
 		name         string
 		oneGroup     bool
 		setup        func(e *emulator)
 		reset        []string
 		dryRun       bool
-		afterErr     error
 		wantErr      string
 		wantResets   []int
 		wantCordoned []string
 		wantDCGM     bool
 		wantPhases   []drain.Phase
-		wantHookSaw  []string
 	}{
 		{
-			name:        "drains, resets, runs the hook still cordoned, and reopens",
-			reset:       []string{"gpu3"},
-			wantResets:  []int{0, 0, 0, 1, 0, 0, 0, 0},
-			wantDCGM:    true,
-			wantPhases:  all,
-			wantHookSaw: []string{"/dev/nvidia3"},
+			name:       "drains, resets, runs the hook still cordoned, and reopens",
+			reset:      []string{"gpu3"},
+			wantResets: []int{0, 0, 0, 1, 0, 0, 0, 0},
+			wantDCGM:   true,
+			wantPhases: all,
 		},
 		{
-			name:        "reopens a GPU cordoned before the run once it reset",
-			setup:       cordoned("gpu2"),
-			reset:       []string{"gpu2", "gpu3"},
-			wantResets:  []int{0, 0, 1, 1, 0, 0, 0, 0},
-			wantDCGM:    true,
-			wantPhases:  all,
-			wantHookSaw: []string{"/dev/nvidia2", "/dev/nvidia3"},
+			name:       "reopens a GPU cordoned before the run once it reset",
+			setup:      cordoned("gpu2"),
+			reset:      []string{"gpu2", "gpu3"},
+			wantResets: []int{0, 0, 1, 1, 0, 0, 0, 0},
+			wantDCGM:   true,
+			wantPhases: all,
 		},
 		{
 			name:       "a refused drain reopens the GPU and resets nothing",
@@ -345,16 +340,6 @@ func TestResetWithDrain(t *testing.T) {
 			wantPhases:   []drain.Phase{drain.PhaseLock, drain.PhaseCordon, drain.PhaseDrain, drain.PhaseReset, drain.PhaseHealth},
 		},
 		{
-			name:         "a failed hook leaves the GPU cordoned",
-			reset:        []string{"gpu3"},
-			afterErr:     hookFailed,
-			wantErr:      "hook failed",
-			wantResets:   []int{0, 0, 0, 1, 0, 0, 0, 0},
-			wantCordoned: []string{"/dev/nvidia3"},
-			wantPhases:   all[:6],
-			wantHookSaw:  []string{"/dev/nvidia3"},
-		},
-		{
 			name:       "dry run changes nothing",
 			reset:      []string{"gpu3"},
 			dryRun:     true,
@@ -386,56 +371,16 @@ func TestResetWithDrain(t *testing.T) {
 				phases = append(phases, p)
 				return ctx, func(error) {}
 			})
-			var hookSaw []string
-			err := h.Reset(t.Context(), e.gpus(tt.reset...), drain.ResetOptions{
-				DryRun: tt.dryRun,
-				Drain:  true,
-				AfterReset: func(context.Context, []gpu.Device) error {
-					hookSaw = e.cordoned()
-					return tt.afterErr
-				},
-			})
+			err := h.Reset(t.Context(), e.gpus(tt.reset...), drain.ResetOptions{DryRun: tt.dryRun, Drain: true})
 			if tt.wantErr != "" {
 				require.ErrorContains(t, err, tt.wantErr)
 			} else {
 				require.NoError(t, err)
 			}
-			if tt.afterErr != nil {
-				require.ErrorIs(t, err, tt.afterErr)
-			}
 			require.Equal(t, tt.wantResets, e.resets())
 			require.ElementsMatch(t, tt.wantCordoned, e.cordoned())
 			require.Equal(t, tt.wantDCGM, e.dcgmActive())
 			require.Equal(t, tt.wantPhases, phases)
-			require.Equal(t, tt.wantHookSaw, hookSaw)
-		})
-	}
-}
-
-func TestResetRunsTheHookAfterAPlainReset(t *testing.T) {
-	tests := []struct {
-		name         string
-		afterErr     error
-		wantCordoned []string
-	}{
-		{name: "the GPU stays cordoned", wantCordoned: []string{"/dev/nvidia3"}},
-		{name: "a failed hook says so", afterErr: errors.New("hook failed"), wantCordoned: []string{"/dev/nvidia3"}},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			e := newEmulator(t)
-			require.NoError(t, e.helper().Drain(t.Context(), e.gpus("gpu3"), false))
-			var saw []string
-			err := e.helper().Reset(t.Context(), e.gpus("gpu3"), drain.ResetOptions{AfterReset: func(_ context.Context, devices []gpu.Device) error {
-				for _, d := range devices {
-					saw = append(saw, d.Info().Name)
-				}
-				return tt.afterErr
-			}})
-			require.ErrorIs(t, err, tt.afterErr)
-			require.Equal(t, []string{"gpu3"}, saw)
-			require.Equal(t, []int{0, 0, 0, 1, 0, 0, 0, 0}, e.resets())
-			require.ElementsMatch(t, tt.wantCordoned, e.cordoned())
 		})
 	}
 }

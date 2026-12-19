@@ -144,20 +144,6 @@ func TestReset(t *testing.T) {
 				wantStatus: "Ready",
 			},
 			{
-				name:       "the after-reset command runs while the GPU is still cordoned",
-				args:       []string{"--drain", "--after-reset", `[ "$GPUZAP_GPUS" = gpu0 ] && gpuzap get gpus | grep -q "^gpu0 .*Cordoned"`},
-				wantOut:    `msg="ran the after-reset command"`,
-				wantReset:  []int{0},
-				wantStatus: "Ready",
-			},
-			{
-				name:       "a failed after-reset command leaves the GPU cordoned",
-				args:       []string{"--drain", "--after-reset", "exit 1"},
-				wantCode:   6,
-				wantReset:  []int{0},
-				wantStatus: "Ready,Cordoned",
-			},
-			{
 				name:       "a refused drain reopens the GPU and resets nothing",
 				hold:       true,
 				args:       []string{"--drain"},

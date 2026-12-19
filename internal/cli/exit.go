@@ -13,25 +13,23 @@ import (
 type Code int
 
 const (
-	OK              Code = 0
-	ErrorGeneric    Code = 1
-	ErrorUsage      Code = 2
-	ErrorRefused    Code = 3
-	ErrorReset      Code = 4
-	ErrorUncordon   Code = 5
-	ErrorAfterReset Code = 6
-	ErrorLocked     Code = 7
+	OK            Code = 0
+	ErrorGeneric  Code = 1
+	ErrorUsage    Code = 2
+	ErrorRefused  Code = 3
+	ErrorReset    Code = 4
+	ErrorUncordon Code = 5
+	ErrorLocked   Code = 6
 )
 
 var codeNames = map[Code]string{
-	OK:              "OK",
-	ErrorGeneric:    "ErrorGeneric",
-	ErrorUsage:      "ErrorUsage",
-	ErrorRefused:    "ErrorRefused",
-	ErrorReset:      "ErrorReset",
-	ErrorUncordon:   "ErrorUncordon",
-	ErrorAfterReset: "ErrorAfterReset",
-	ErrorLocked:     "ErrorLocked",
+	OK:            "OK",
+	ErrorGeneric:  "ErrorGeneric",
+	ErrorUsage:    "ErrorUsage",
+	ErrorRefused:  "ErrorRefused",
+	ErrorReset:    "ErrorReset",
+	ErrorUncordon: "ErrorUncordon",
+	ErrorLocked:   "ErrorLocked",
 }
 
 func (c Code) String() string {
@@ -87,8 +85,6 @@ func classify(failed drain.Phase, err error) error {
 		code = ErrorRefused
 	case drain.PhaseReset, drain.PhaseHealth:
 		code = ErrorReset
-	case drain.PhaseAfterReset:
-		code = ErrorAfterReset
 	case drain.PhaseUncordon:
 		code = ErrorUncordon
 	case "":
