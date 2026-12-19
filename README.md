@@ -58,6 +58,31 @@ them and decides what to do on failure from the [exit code](#exit-codes):
 gpuzap drain gpu3 && gpuzap reset gpu3 && gpuzap uncordon gpu3
 ```
 
+`reset --drain` runs that chain under one hold of the host lock, so no
+other run slips in between, and takes `drain`'s flags. It undoes what it
+can when it stops: a drain that refuses or fails uncordons the GPUs this
+run cordoned, which restarts what it stopped, and resets nothing; a failed
+reset leaves the GPUs cordoned. A GPU that was cordoned before the run
+stays cordoned if the run stops, and is uncordoned after a good reset.
+
+```bash
+gpuzap reset gpu3 --drain --evict-pods all
+```
+
+`--after-reset` runs a command with `sh -c` after a good reset, while the
+GPUs are still cordoned and before `--drain` uncordons them, for example to
+record the reset before any workload can open the GPUs again. It gets the
+GPUs in `GPUZAP_GPUS`, `GPUZAP_UUIDS` and `GPUZAP_PCI_ADDRESSES`,
+space-separated in the same order, and runs for up to
+`--after-reset-timeout` (30 seconds by default). Its output is logged. It
+holds the host lock, so a `gpuzap` command in it that takes the lock waits
+for it. If it fails, the GPUs stay cordoned:
+
+```bash
+gpuzap reset gpu3 --drain --evict-pods all \
+  --after-reset 'logger -t gpu-reset "reset $GPUZAP_UUIDS"'
+```
+
 Results, such as `get`'s tables, go to stdout. What a run does goes to stderr
 as log records (`log/slog` text, one `key=value` line each), at `info` and
 above by default; `--log-level debug` adds each phase and how long it took,
@@ -190,16 +215,19 @@ Without them nothing holds the GPUs, and no drain unloads a module.
 | 0 | Done. |
 | 1 | Any other error; the log says what happened. |
 | 2 | Usage: an unknown flag, or a GPU the host does not have. Nothing changed. |
-| 3 | Stopped before resetting anything: a holder refused the drain, or the GPUs are not drained, not all of their reset group, or of a model gpuzap cannot reset. A drain leaves its GPUs cordoned. |
+| 3 | Stopped before resetting anything: a holder refused the drain, or the GPUs are not drained, not all of their reset group, or of a model gpuzap cannot reset. `drain` leaves its GPUs cordoned; `reset --drain` uncordons those it cordoned. |
 | 4 | The reset or the health check after it failed. The GPUs stay cordoned, in an unknown state. |
 | 5 | The uncordon failed. The GPUs may still be cordoned. |
+| 6 | The GPUs reset, and the `--after-reset` command failed. The GPUs stay cordoned. |
 | 7 | Another gpuzap run held the host lock past `--lock-timeout`. Nothing changed. |
 
 ## When a run fails or is interrupted
 
 `drain` and `reset` stop on SIGINT, SIGTERM or SIGHUP, and either leaves the
 GPUs cordoned: an interrupted drain keeps stopped what it stopped, and a GPU
-whose reset was interrupted is in an unknown state. `gpuzap uncordon`
+whose reset was interrupted is in an unknown state. `reset --drain`
+interrupted in its drain undoes it, as when the drain refuses; interrupted
+in its reset or its `--after-reset` command, it leaves the GPUs cordoned. `gpuzap uncordon`
 reopens them, and the last one starts the units gpuzap stopped. A second
 signal exits at once.
 
