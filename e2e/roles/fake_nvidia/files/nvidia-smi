@@ -18,6 +18,10 @@ persist() {
 	[ "$(cat "$run/ack" 2>/dev/null)" = ok ]
 }
 
+# A reset holds the GPU in the driver's drain state for reset-seconds, a test
+# control, and leaves it there when killed: NVML then hides it (E25).
+state=/run/fake-nvidia-smi
+
 id='' action=''
 while [ $# -gt 0 ]; do
 	case $1 in
@@ -36,15 +40,24 @@ for dir in /proc/driver/nvidia/gpus/*; do
 	uuid=$(sed -n 's/^GPU UUID:[[:space:]]*//p' "$dir/information")
 	minor=$(sed -n 's/^Device Minor:[[:space:]]*//p' "$dir/information")
 	[ "$id" = "$bdf" ] || [ "$id" = "$uuid" ] || continue
+	if [ -e "$state/draining/$bdf" ]; then
+		echo "No devices were found" >&2
+		exit 6
+	fi
 	case $action in
 	reset)
+		mkdir -p "$state/draining"
+		touch "$state/draining/$bdf"
+		sleep "$(cat "$state/reset-seconds" 2>/dev/null || echo 0)"
 		# bash, unlike dash, reports the write's errno.
 		if ! err=$(echo 1 2>&1 >"/proc/fake_nvidia/$minor/reset"); then
+			rm -f "$state/draining/$bdf"
 			case $err in
 			*'resource busy'*) echo "GPU $bdf: In use by another client" >&2; exit 255 ;;
 			*) echo "Unable to reset GPU $bdf: Unknown Error" >&2; exit 1 ;;
 			esac
 		fi
+		rm -f "$state/draining/$bdf"
 		echo "GPU $bdf was successfully reset."
 		;;
 	persist)
