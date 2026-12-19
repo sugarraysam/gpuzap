@@ -62,7 +62,7 @@ func TestKernelModuleBlocks(t *testing.T) {
 	e.view = moduleHeld{e.host}
 	err := e.helper().Drain(t.Context(), e.gpus("gpu3"), false)
 	require.EqualError(t, err, "cannot drain: gpu3 held by kernel module nvidia_drm (unload it)")
-	require.ErrorContains(t, e.helper().Reset(t.Context(), e.gpus("gpu3"), true), "gpu3 held by kernel module nvidia_drm")
+	require.ErrorContains(t, e.helper().Reset(t.Context(), e.gpus("gpu3"), drain.ResetOptions{DryRun: true}), "gpu3 held by kernel module nvidia_drm")
 }
 
 func TestDrainUnloadsModules(t *testing.T) {
@@ -115,7 +115,7 @@ func TestDrainUnloadsModules(t *testing.T) {
 			require.Contains(t, e.out.String(), tt.wantOut)
 			require.Equal(t, tt.wantLoaded[0], moduleLoaded(t, e))
 
-			require.NoError(t, h.Reset(t.Context(), e.gpus("gpu3"), false), "a reset needs no flag once the module is out")
+			require.NoError(t, h.Reset(t.Context(), e.gpus("gpu3"), drain.ResetOptions{}), "a reset needs no flag once the module is out")
 			require.NoError(t, h.Uncordon(t.Context(), e.gpus("gpu3")))
 			require.Equal(t, tt.wantLoaded[1], moduleLoaded(t, e))
 			require.NoError(t, h.Uncordon(t.Context(), drained))
@@ -179,7 +179,7 @@ func TestUncordonBringsBackWhatStartedUnderACordon(t *testing.T) {
 	}
 	resetAll := func(e *emulator, h drain.Helper) {
 		require.NoError(e.t, h.Drain(e.t.Context(), e.gpus("all"), false))
-		require.NoError(e.t, h.Reset(e.t.Context(), e.gpus("all"), false))
+		require.NoError(e.t, h.Reset(e.t.Context(), e.gpus("all"), drain.ResetOptions{}))
 		require.Empty(e.t, slices.DeleteFunc(e.holding("gpu0"), func(c string) bool { return c != "nvidia-persistenced" }))
 	}
 	tests := []struct {

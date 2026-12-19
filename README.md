@@ -269,7 +269,7 @@ Every package outside `internal/` is public API and follows semver once tagged
 | Package | What you get |
 |---|---|
 | [`gpu`](gpu) | The interfaces: `Device`, `DeviceLister`, `HolderFinder`, `Cordoner`, `UnitManager`, `ContainerManager`, `ModuleManager`, `Locker`, `DriverReader`, `Inspector`, `Host`. |
-| [`drain`](drain) | Cordon, drain, uncordon and reset on any `gpu.Host`; a `PhaseObserver` times or traces each phase. |
+| [`drain`](drain) | Cordon, drain, uncordon and reset on any `gpu.Host`, or `Reset` with `ResetOptions.Drain` for all three under one hold of the host lock; a `PhaseObserver` times or traces each phase. |
 | [`linux`](linux) | `NewHost`: a `gpu.Host` built from your `Vendor` (a `gpu.DeviceLister` and a `gpu.DriverReader`) and the Linux libraries below. |
 | [`linux/cordon`](linux/cordon) | `gpu.Cordoner`: an eBPF cgroup device program and a pinned map. |
 | [`linux/holders`](linux/holders) | `gpu.HolderFinder`: BPF task iterators find every open file and mapping of the device number. |

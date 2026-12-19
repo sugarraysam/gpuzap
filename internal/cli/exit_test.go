@@ -31,6 +31,7 @@ func TestClassify(t *testing.T) {
 		{name: "unknown model", err: fmt.Errorf("cannot reset: %w", errors.ErrUnsupported), want: ErrorRefused},
 		{name: "reset failed", failed: drain.PhaseReset, err: failed, want: ErrorReset},
 		{name: "unhealthy after reset", failed: drain.PhaseHealth, err: failed, want: ErrorReset},
+		{name: "after-reset command failed", failed: drain.PhaseAfterReset, err: failed, want: ErrorAfterReset},
 		{name: "uncordon failed", failed: drain.PhaseUncordon, err: failed, want: ErrorUncordon},
 		{name: "usage", failed: drain.PhaseReset, err: usage(failed), want: ErrorUsage},
 		{name: "anything else", err: failed, want: ErrorGeneric},
@@ -53,6 +54,7 @@ func TestCodeString(t *testing.T) {
 	}{
 		{code: OK, want: "OK"},
 		{code: ErrorRefused, want: "ErrorRefused"},
+		{code: ErrorAfterReset, want: "ErrorAfterReset"},
 		{code: ErrorLocked, want: "ErrorLocked"},
 		{code: 42, want: "Code(42)"},
 	}
