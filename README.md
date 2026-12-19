@@ -195,7 +195,7 @@ Each code has a short name, which the source uses too (`internal/cli/exit.go`).
 | 3 | `ErrorRefused` | Stopped before resetting anything: a holder refused the drain, or the GPUs are not drained, not all of their reset group, or of a model gpuzap cannot reset. A drain leaves its GPUs cordoned. |
 | 4 | `ErrorReset` | The reset or the health check after it failed. The GPUs stay cordoned, in an unknown state. |
 | 5 | `ErrorUncordon` | The uncordon failed. The GPUs may still be cordoned. |
-| 7 | `ErrorLocked` | Another gpuzap run held the host lock past `--lock-timeout`. Nothing changed. |
+| 6 | `ErrorLocked` | Another gpuzap run held the host lock past `--lock-timeout`. Nothing changed. |
 
 ## When a run fails or is interrupted
 

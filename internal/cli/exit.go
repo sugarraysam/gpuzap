@@ -19,7 +19,7 @@ const (
 	ErrorRefused  Code = 3
 	ErrorReset    Code = 4
 	ErrorUncordon Code = 5
-	ErrorLocked   Code = 7
+	ErrorLocked   Code = 6
 )
 
 var codeNames = map[Code]string{
