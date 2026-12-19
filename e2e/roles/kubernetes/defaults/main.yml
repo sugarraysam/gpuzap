@@ -12,9 +12,10 @@ kubernetes_cilium_cli_version: 0.20.3
 kubernetes_crio_minor: v1.36
 kubernetes_arch: "{{ 'arm64' if ansible_architecture == 'aarch64' else 'amd64' }}"
 # Each runtime a profile may name: its socket, its unit and its install tasks.
-# containerd-k3s is containerd where k3s and RKE2 run their embedded one (E20).
+# containerd-k3s is containerd where k3s and RKE2 run their embedded one (E20),
+# beside an idle containerd at containerd's own address (E24).
 kubernetes_runtimes:
   containerd: {socket: /run/containerd/containerd.sock, unit: containerd.service, install: containerd}
-  containerd-k3s: {socket: /run/k3s/containerd/containerd.sock, unit: containerd.service, install: containerd}
+  containerd-k3s: {socket: /run/k3s/containerd/containerd.sock, unit: containerd.service, install: containerd, idle_socket: /run/containerd/containerd.sock}
   crio: {socket: /run/crio/crio.sock, unit: crio.service, install: crio}
 kubernetes_runtime_spec: "{{ kubernetes_runtimes[kubernetes_runtime] }}"

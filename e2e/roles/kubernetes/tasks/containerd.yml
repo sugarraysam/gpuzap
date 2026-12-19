@@ -51,3 +51,27 @@
     enabled: true
     daemon_reload: "{{ kubernetes_containerd_unit.changed }}"
     state: "{{ 'restarted' if kubernetes_containerd_bin.changed or kubernetes_containerd_conf.changed else 'started' }}"
+
+- name: Configure the idle containerd
+  ansible.builtin.template:
+    src: config-idle.toml.j2
+    dest: /etc/containerd/config-idle.toml
+    mode: "0644"
+  when: kubernetes_runtime_spec.idle_socket is defined
+  register: kubernetes_containerd_idle_conf
+
+- name: Install the idle containerd unit
+  ansible.builtin.copy:
+    src: containerd-idle.service
+    dest: /etc/systemd/system/containerd-idle.service
+    mode: "0644"
+  when: kubernetes_runtime_spec.idle_socket is defined
+  register: kubernetes_containerd_idle_unit
+
+- name: Start the idle containerd
+  ansible.builtin.systemd_service:
+    name: containerd-idle.service
+    enabled: true
+    daemon_reload: "{{ kubernetes_containerd_idle_unit.changed }}"
+    state: "{{ 'restarted' if kubernetes_containerd_bin.changed or kubernetes_containerd_idle_conf.changed else 'started' }}"
+  when: kubernetes_runtime_spec.idle_socket is defined

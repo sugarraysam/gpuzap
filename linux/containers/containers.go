@@ -19,20 +19,32 @@ var (
 // k3sSocket is the containerd k3s and RKE2 embed: https://github.com/k3s-io/k3s/blob/bd06c36787743a1c805f7b8dcc216d4daac6bb08/pkg/agent/run_linux.go#L15
 const k3sSocket = "/run/k3s/containerd/containerd.sock"
 
-// Detect returns the runtime whose socket exists, containerd first, or nil
-// on a host that runs no Kubernetes.
+// Detect returns the runtimes whose sockets exist, or nil on a host that runs
+// no Kubernetes. A node may run two, such as RKE2's embedded containerd beside
+// the distribution's at containerd's own address, so gpuzap asks each.
 func Detect() Runtime { return detect(exists) }
 
 func detect(exists func(string) bool) Runtime {
-	switch {
-	case exists(containerd.Socket):
-		return containerd.New(containerd.Socket)
-	case exists(k3sSocket):
-		return containerd.New(k3sSocket)
-	case exists(crio.Socket):
-		return crio.New(crio.Socket)
-	default:
+	var found runtimes
+	for _, s := range []struct {
+		socket string
+		new    func(string) Runtime
+	}{
+		{containerd.Socket, func(s string) Runtime { return containerd.New(s) }},
+		{k3sSocket, func(s string) Runtime { return containerd.New(s) }},
+		{crio.Socket, func(s string) Runtime { return crio.New(s) }},
+	} {
+		if exists(s.socket) {
+			found = append(found, s.new(s.socket))
+		}
+	}
+	switch len(found) {
+	case 0:
 		return nil
+	case 1:
+		return found[0]
+	default:
+		return found
 	}
 }
 

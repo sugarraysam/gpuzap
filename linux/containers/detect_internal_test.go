@@ -20,8 +20,8 @@ func TestDetect(t *testing.T) {
 		{name: "containerd", sockets: []string{containerd.Socket}, want: containerd.New(containerd.Socket)},
 		{name: "k3s and RKE2 embedded containerd", sockets: []string{k3sSocket}, want: containerd.New(k3sSocket)},
 		{name: "CRI-O", sockets: []string{crio.Socket}, want: crio.New(crio.Socket)},
-		{name: "containerd before the embedded one", sockets: []string{k3sSocket, containerd.Socket}, want: containerd.New(containerd.Socket)},
-		{name: "embedded containerd before CRI-O", sockets: []string{crio.Socket, k3sSocket}, want: containerd.New(k3sSocket)},
+		{name: "containerd beside the embedded one: both", sockets: []string{k3sSocket, containerd.Socket}, want: runtimes{containerd.New(containerd.Socket), containerd.New(k3sSocket)}},
+		{name: "embedded containerd beside CRI-O: both", sockets: []string{crio.Socket, k3sSocket}, want: runtimes{containerd.New(k3sSocket), crio.New(crio.Socket)}},
 		{name: "no runtime"},
 	}
 	for _, tt := range tests {
