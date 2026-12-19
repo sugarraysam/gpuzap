@@ -20,5 +20,5 @@ func main() {
 	}()
 	err := cli.Execute(ctx, cli.New(version))
 	stop()
-	os.Exit(cli.ExitCode(err))
+	os.Exit(int(cli.ExitCode(err)))
 }

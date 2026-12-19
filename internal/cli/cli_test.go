@@ -22,8 +22,8 @@ type step struct {
 	want    []string
 	wantNot []string
 	wantErr string
-	// wantCode is the exit code of a step that fails; zero means 1.
-	wantCode int
+	// wantCode is the exit code of a step that fails; zero means ErrorGeneric.
+	wantCode cli.Code
 }
 
 func TestScenario(t *testing.T) {
@@ -41,13 +41,13 @@ func TestScenario(t *testing.T) {
 			"gpu2   1000   nvidia-persistenced   nvidia-persistenced.service   -              -     keep",
 			"gpu2   1002   python                -                             4f1c2a9e8d7b   -     block",
 		}},
-		{args: "drain gpu2", wantErr: "cannot drain: gpu2 held by pid 1002 (python) in container 4f1c2a9e8d7b", wantCode: 3},
+		{args: "drain gpu2", wantErr: "cannot drain: gpu2 held by pid 1002 (python) in container 4f1c2a9e8d7b", wantCode: cli.ErrorRefused},
 		{args: "get gpus", want: []string{"gpu2   Ready,Cordoned"}},
 		{args: "emulator hold gpu2", wantErr: "busy"},
 		{args: "emulator release 1002", want: []string{"pid 1002 released"}},
 		{args: "drain gpu2", want: []string{`msg="already cordoned" gpu=gpu2`, `msg="evicting unit" unit=nvidia-dcgm.service`, "msg=drained gpu=gpu2"}},
 		{args: "uncordon gpu2", want: []string{"msg=uncordoned gpu=gpu2"}},
-		{args: "reset 0000:02:00.0", wantErr: "gpu1 is not cordoned", wantCode: 3},
+		{args: "reset 0000:02:00.0", wantErr: "gpu1 is not cordoned", wantCode: cli.ErrorRefused},
 		{args: "drain gpu1", want: []string{"msg=cordoned gpu=gpu1", "msg=drained gpu=gpu1"}},
 		{args: "reset 0000:02:00.0", want: []string{"msg=reset gpus=[gpu1]", "msg=took total=", " phases.lock=", " phases.reset=", " phases.health="}},
 		{args: "get gpus", want: []string{"gpu1   Ready,Cordoned"}},
@@ -56,9 +56,9 @@ func TestScenario(t *testing.T) {
 		{args: "get holders gpu1", want: []string{"gpu1   1000   nvidia-persistenced"}},
 		{args: "emulator fault gpu0 --broken", want: []string{"gpu0 faulted"}},
 		{args: "drain gpu0"},
-		{args: "reset gpu0", want: []string{" phases.health=", " failed=health"}, wantErr: "gpu0 unhealthy after reset: emulated fault", wantCode: 4},
+		{args: "reset gpu0", want: []string{" phases.health=", " failed=health"}, wantErr: "gpu0 unhealthy after reset: emulated fault", wantCode: cli.ErrorReset},
 		{args: "get gpus", want: []string{"gpu0   NotReady(emulated fault),Cordoned"}},
-		{args: "reset gpu9", wantErr: `no GPU "gpu9"`, wantCode: 2},
+		{args: "reset gpu9", wantErr: `no GPU "gpu9"`, wantCode: cli.ErrorUsage},
 		{args: "get pods", wantErr: `unknown resource "pods": want gpus, holders or host`},
 		{args: "--vendor nvidia get gpus", wantErr: "no NVIDIA driver loaded"},
 	})
@@ -74,16 +74,16 @@ func TestPodScenario(t *testing.T) {
 		{args: "get holders gpu3 --evict-pods all", want: []string{"ml/trainer-0/trainer   evict"}},
 		{args: "get holders gpu3 --evict-pods app=trainer", want: []string{"ml/trainer-0/trainer   evict"}},
 		{args: "get holders gpu3 --evict-pods app=inference", want: []string{"ml/trainer-0/trainer   block"}},
-		{args: "drain gpu3 --evict-pods app=inference", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer", wantCode: 3},
-		{args: "drain gpu3 --evict-pods app=(", wantErr: "--evict-pods", wantCode: 2},
-		{args: "get holders gpu3 --keep-pods app=(", wantErr: "--keep-pods", wantCode: 2},
-		{args: "drain gpu3 --evict-pods --unload-modules", wantErr: `invalid argument "--unload-modules" for "--evict-pods" flag`, wantCode: 2},
-		{args: "get holders gpu3 --keep-pods -v", wantErr: `invalid argument "-v" for "--keep-pods" flag`, wantCode: 2},
+		{args: "drain gpu3 --evict-pods app=inference", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer", wantCode: cli.ErrorRefused},
+		{args: "drain gpu3 --evict-pods app=(", wantErr: "--evict-pods", wantCode: cli.ErrorUsage},
+		{args: "get holders gpu3 --keep-pods app=(", wantErr: "--keep-pods", wantCode: cli.ErrorUsage},
+		{args: "drain gpu3 --evict-pods --unload-modules", wantErr: `invalid argument "--unload-modules" for "--evict-pods" flag`, wantCode: cli.ErrorUsage},
+		{args: "get holders gpu3 --keep-pods -v", wantErr: `invalid argument "-v" for "--keep-pods" flag`, wantCode: cli.ErrorUsage},
 		{args: "uncordon gpu3", want: []string{"msg=uncordoned gpu=gpu3"}},
-		{args: "drain gpu3", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer", wantCode: 3},
+		{args: "drain gpu3", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer", wantCode: cli.ErrorRefused},
 		{args: "uncordon gpu3"},
 		{args: "drain gpu3 --evict-pods all --dry-run", want: []string{`msg="evicting pod" pod=ml/trainer-0 container=trainer dry_run=true`}},
-		{args: "reset gpu3 --dry-run", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer: drain it first", wantCode: 3},
+		{args: "reset gpu3 --dry-run", wantErr: "gpu3 held by pid 1002 (python) in pod ml/trainer-0 container trainer: drain it first", wantCode: cli.ErrorRefused},
 		{args: "drain gpu3 --evict-pods all --grace-period 1s", want: []string{
 			`msg="evicting pod; the kubelet restarts it in place" pod=ml/trainer-0 container=trainer`,
 			`msg="evicting unit" unit=nvidia-dcgm.service`, "msg=drained gpu=gpu3",
@@ -107,7 +107,7 @@ func TestDriverContainerScenario(t *testing.T) {
 		{args: "uncordon gpu3", want: []string{"msg=uncordoned gpu=gpu3", `msg="asking the vendor's daemons to open the GPU again" gpu=gpu3 daemons="[nvidia-persistenced.service nvidia-persistenced]"`}},
 		{args: "get holders gpu3", want: []string{"gpu-operator/nvidia-driver-daemonset-x/nvidia-driver   keep"}},
 		{args: "emulator hold gpu5 --command nvidia-smi " + driver, want: []string{"pid 1004 holds gpu5"}},
-		{args: "drain gpu5 --evict-pods all", wantErr: "gpu5 held by pid 1004 (nvidia-smi) in pod gpu-operator/nvidia-driver-daemonset-x container nvidia-driver, which shares its container with nvidia-persistenced", wantCode: 3},
+		{args: "drain gpu5 --evict-pods all", wantErr: "gpu5 held by pid 1004 (nvidia-smi) in pod gpu-operator/nvidia-driver-daemonset-x container nvidia-driver, which shares its container with nvidia-persistenced", wantCode: cli.ErrorRefused},
 	})
 }
 
@@ -118,8 +118,8 @@ func TestKernelModuleScenario(t *testing.T) {
 		{args: "emulator module load nvidia_drm modeset=Y", want: []string{"nvidia_drm loaded"}},
 		{args: "get holders gpu1", want: []string{"gpu1   -      [nvidia_drm]", "block"}},
 		{args: "get holders gpu1 --unload-modules", want: []string{"[nvidia_drm]", "evict"}},
-		{args: "drain gpu1", wantErr: note, wantCode: 3},
-		{args: "reset gpu1 --dry-run", wantErr: "gpu1 held by kernel module nvidia_drm", wantCode: 3},
+		{args: "drain gpu1", wantErr: note, wantCode: cli.ErrorRefused},
+		{args: "reset gpu1 --dry-run", wantErr: "gpu1 held by kernel module nvidia_drm", wantCode: cli.ErrorRefused},
 		{args: "drain gpu1 --unload-modules --dry-run", want: []string{`msg="unloading kernel module" module=nvidia_drm dry_run=true`}},
 		{args: "drain gpu1 --unload-modules", want: []string{`msg="unloading kernel module" module=nvidia_drm` + "\n", "msg=drained gpu=gpu1"}},
 		{args: "get holders gpu1", wantNot: []string{"nvidia_drm"}},
@@ -172,7 +172,7 @@ func run(t *testing.T, steps []step) {
 		err := cmd.ExecuteContext(t.Context())
 		if step.wantErr != "" {
 			require.ErrorContains(t, err, step.wantErr, step.args)
-			require.Equal(t, cmp.Or(step.wantCode, 1), cli.ExitCode(err), step.args)
+			require.Equal(t, cmp.Or(step.wantCode, cli.ErrorGeneric), cli.ExitCode(err), step.args)
 		} else {
 			require.NoError(t, err, step.args)
 		}
@@ -201,13 +201,13 @@ func TestLockTimeoutExits7(t *testing.T) {
 
 	tests := []struct {
 		args     string
-		wantCode int
+		wantCode cli.Code
 	}{
-		{args: "cordon gpu0 --lock-timeout 50ms", wantCode: 7},
-		{args: "drain gpu0 --lock-timeout 50ms", wantCode: 7},
-		{args: "reset gpu0 --lock-timeout 50ms", wantCode: 7},
-		{args: "uncordon gpu0 --lock-timeout 50ms", wantCode: 7},
-		{args: "drain gpu0 --dry-run --lock-timeout 50ms", wantCode: 0},
+		{args: "cordon gpu0 --lock-timeout 50ms", wantCode: cli.ErrorLocked},
+		{args: "drain gpu0 --lock-timeout 50ms", wantCode: cli.ErrorLocked},
+		{args: "reset gpu0 --lock-timeout 50ms", wantCode: cli.ErrorLocked},
+		{args: "uncordon gpu0 --lock-timeout 50ms", wantCode: cli.ErrorLocked},
+		{args: "drain gpu0 --dry-run --lock-timeout 50ms", wantCode: cli.OK},
 	}
 	for _, tt := range tests {
 		t.Run(tt.args, func(t *testing.T) {
