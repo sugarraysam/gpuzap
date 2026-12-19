@@ -62,7 +62,7 @@ func TestPods(t *testing.T) {
 
 	tests := []struct {
 		name    string
-		runtime string // the container runtime during the drain: running, stopped or frozen
+		runtime string // the container runtime during the drain: running, stopped, frozen or second
 		flags   string
 		wantErr string
 	}{
@@ -80,13 +80,25 @@ func TestPods(t *testing.T) {
 			flags:   "--evict-pods app=trainer",
 			wantErr: "find the pods of the containers holding the devices: ",
 		},
+		{
+			name:    "with a second container runtime on the node, the drain refuses and stops nothing",
+			runtime: "second",
+			flags:   "--evict-pods app=trainer",
+			wantErr: "this node runs more than one container runtime (/run/containerd/containerd.sock, /run/k3s/containerd/containerd.sock): gpuzap needs exactly one",
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			if tt.runtime == "second" && profile.Get().Runtime != "containerd-k3s" {
+				t.Skip("only containerd-k3s installs a second containerd, at containerd's own address (E24)")
+			}
 			gpu, _ := restore(t)
 			before := kube.Restarts(t, "ml", "app=trainer")
 			unit := rt.Unit
 			switch tt.runtime {
+			case "second":
+				system.Systemctl(t, "start", "containerd-idle.service")
+				t.Cleanup(func() { system.Systemctl(t, "stop", "containerd-idle.service") })
 			case "stopped":
 				system.Systemctl(t, "stop", unit)
 				t.Cleanup(func() { system.Systemctl(t, "start", unit) })
