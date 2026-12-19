@@ -14,7 +14,9 @@ const (
 	exitStopped  = 3
 	exitReset    = 4
 	exitUncordon = 5
-	exitLocked   = 7
+	// exitAfterReset: the GPUs reset, and stay cordoned.
+	exitAfterReset = 6
+	exitLocked     = 7
 )
 
 type exitError struct {
@@ -63,6 +65,8 @@ func classify(failed drain.Phase, err error) error {
 		code = exitStopped
 	case drain.PhaseReset, drain.PhaseHealth:
 		code = exitReset
+	case drain.PhaseAfterReset:
+		code = exitAfterReset
 	case drain.PhaseUncordon:
 		code = exitUncordon
 	case "":

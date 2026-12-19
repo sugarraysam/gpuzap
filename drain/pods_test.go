@@ -191,7 +191,7 @@ func TestDrainResetUncordonRestartsOnlyTheEvictedPod(t *testing.T) {
 	h.Pods = drain.PodPolicy{Evict: labels.Everything()}
 
 	require.NoError(t, h.Drain(t.Context(), e.gpus("gpu3"), false))
-	require.NoError(t, h.Reset(t.Context(), e.gpus("gpu3"), false))
+	require.NoError(t, h.Reset(t.Context(), e.gpus("gpu3"), drain.ResetOptions{}))
 	require.NoError(t, h.Uncordon(t.Context(), e.gpus("gpu3")))
 	require.Equal(t, []int{0, 0, 0, 1, 0, 0, 0, 0}, e.resets())
 	require.Equal(t, []string{"ml/trainer-0/trainer@gpu3", "serving/inference-0/server@gpu5"}, e.pods())

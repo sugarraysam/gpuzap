@@ -31,6 +31,7 @@ func TestClassify(t *testing.T) {
 		{name: "unknown model", err: fmt.Errorf("cannot reset: %w", errors.ErrUnsupported), want: 3},
 		{name: "reset failed", failed: drain.PhaseReset, err: failed, want: 4},
 		{name: "unhealthy after reset", failed: drain.PhaseHealth, err: failed, want: 4},
+		{name: "after-reset command failed", failed: drain.PhaseAfterReset, err: failed, want: 6},
 		{name: "uncordon failed", failed: drain.PhaseUncordon, err: failed, want: 5},
 		{name: "usage", failed: drain.PhaseReset, err: usage(failed), want: 2},
 		{name: "anything else", err: failed, want: 1},
