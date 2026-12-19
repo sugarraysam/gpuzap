@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -238,7 +239,7 @@ func TestReset(t *testing.T) {
 		require.NoError(t, cmd.Process.Signal(unix.SIGTERM))
 		exit, ok := errors.AsType[*exec.ExitError](cmd.Wait())
 		require.True(t, ok)
-		require.Equal(t, unix.SIGTERM, exit.Sys().(unix.WaitStatus).Signal())
+		require.Equal(t, unix.SIGTERM, exit.Sys().(syscall.WaitStatus).Signal())
 		fakenvidia.RequireResetOnly(t, before)
 		require.Equal(t, "Ready", gpuzap.Status(t, "gpu0"))
 		require.True(t, system.Active("nvidia-dcgm.service"))
