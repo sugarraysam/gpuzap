@@ -19,17 +19,6 @@ import (
 	"github.com/sugarraysam/gpuzap/gpu"
 )
 
-// cleanupTimeout bounds how long an interrupted run spends putting the host back.
-const cleanupTimeout = time.Minute
-
-// restore runs fn under a context that outlives ctx, so a run interrupted by
-// a signal still settles its cordons and restarts the units it stopped.
-func restore(ctx context.Context, fn func(context.Context) error) error {
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), cleanupTimeout)
-	defer cancel()
-	return fn(ctx)
-}
-
 // DefaultLease is how long the cordons a Drain takes outlive a run
 // that dies before it finishes.
 const DefaultLease = 15 * time.Second
@@ -402,7 +391,7 @@ func (h Helper) Drain(ctx context.Context, devices []gpu.Device, dryRun bool) er
 		if err == nil {
 			err = h.drain(ctx, devices)
 		}
-		return errors.Join(err, restore(ctx, func(ctx context.Context) error { return settle(ctx, true) }))
+		return errors.Join(err, settle(ctx, true))
 	})
 }
 
@@ -527,26 +516,24 @@ func (h Helper) drainReset(ctx context.Context, devices []gpu.Device) error {
 		return h.reopen(ctx, ours, settle, err)
 	}
 	// Settled before the reset: a lapsed lease would reopen a GPU half reset.
-	if err := restore(ctx, func(ctx context.Context) error { return settle(ctx, true) }); err != nil {
+	if err := settle(ctx, true); err != nil {
 		return err
 	}
 	if err := h.resetAndCheck(ctx, devices); err != nil {
 		return err
 	}
 	h.log().Info("reset", "gpus", nameList(devices))
-	return restore(ctx, func(ctx context.Context) error { return h.uncordon(ctx, devices) })
+	return h.uncordon(ctx, devices)
 }
 
 // reopen undoes a drain that stopped before the reset. It leaves cordoned the
 // devices that were cordoned before the run.
 func (h Helper) reopen(ctx context.Context, ours []gpu.Device, settle func(context.Context, bool) error, cause error) error {
-	return restore(ctx, func(ctx context.Context) error {
-		err := settle(ctx, false)
-		if len(ours) > 0 {
-			err = errors.Join(err, h.uncordon(ctx, ours))
-		}
-		return errors.Join(cause, err)
-	})
+	err := settle(ctx, false)
+	if len(ours) > 0 {
+		err = errors.Join(err, h.uncordon(ctx, ours))
+	}
+	return errors.Join(cause, err)
 }
 
 // resettable checks what a reset needs whether or not the devices are drained.
@@ -645,7 +632,7 @@ func (h Helper) waitReleased(ctx context.Context, devices []gpu.Device) error {
 	if poll == 0 {
 		poll = 500 * time.Millisecond
 	}
-	wait, cancel := context.WithTimeout(ctx, timeout)
+	wait, cancel := context.WithTimeoutCause(ctx, timeout, fmt.Errorf("timed out after %s", timeout))
 	defer cancel()
 	for {
 		c, err := h.holders(wait, devices)
@@ -663,10 +650,7 @@ func (h Helper) waitReleased(ctx context.Context, devices []gpu.Device) error {
 		}
 		select {
 		case <-wait.Done():
-			if err := ctx.Err(); err != nil {
-				return fmt.Errorf("interrupted waiting for %s: %w", strings.Join(left, "; "), err)
-			}
-			return fmt.Errorf("timed out after %s waiting for %s", timeout, strings.Join(left, "; "))
+			return fmt.Errorf("%w waiting for %s", context.Cause(wait), strings.Join(left, "; "))
 		case <-time.After(poll):
 		}
 	}

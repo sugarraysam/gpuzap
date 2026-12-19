@@ -208,15 +208,14 @@ Each code has a short name, which the source uses too (`internal/cli/exit.go`).
 | 5 | `ErrorUncordon` | The uncordon failed. The GPUs may still be cordoned. |
 | 6 | `ErrorLocked` | Another gpuzap run held the host lock past `--lock-timeout`. Nothing changed. |
 
-## When a run fails or is interrupted
+## A run ends only when it is done
 
-`drain` and `reset` stop on SIGINT, SIGTERM or SIGHUP, and either leaves the
-GPUs cordoned: an interrupted drain keeps stopped what it stopped, and a GPU
-whose reset was interrupted is in an unknown state. `reset --drain`
-interrupted in its drain undoes it, as when the drain refuses; interrupted
-in its reset, it leaves the GPUs cordoned. `gpuzap uncordon` reopens them,
-and the last one starts the units gpuzap stopped. A second signal exits at
-once.
+Once it holds the host lock, gpuzap ignores SIGINT, SIGTERM and SIGHUP, and so
+does what it runs: a reset stopped midway leaves its GPU in the driver's drain
+state, unusable until `nvidia-smi drain -p <bdf> -m 0` and a new reset. While
+it waits for the lock, a signal stops it before it has changed anything. Run it from a systemd unit
+with `KillMode=mixed`, so a stop signals gpuzap alone, and a `TimeoutStopSec`
+longer than a reset of every GPU, after which systemd kills the whole unit.
 
 A drain killed outright (SIGKILL, the OOM killer) cannot settle its cordons.
 They are leased and lapse within 15 seconds, but the units it stopped stay

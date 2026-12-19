@@ -37,6 +37,7 @@ func TestTool(t *testing.T) {
 		wantArgs string
 		wantErr  string
 		noDaemon bool
+		canceled bool // the caller's ctx is done before the call
 	}{
 		{name: "reset", wantArgs: "--gpu-reset -i " + uuid + "\n"},
 		{name: "reset by PCI address while the UUID is unknown", info: &gpu.DeviceInfo{PCIAddress: bdf}, wantArgs: "--gpu-reset -i " + bdf + "\n"},
@@ -48,6 +49,8 @@ func TestTool(t *testing.T) {
 		{name: "another GPU answered", call: "health", out: "GPU-other\n", wantErr: `answered "GPU-other"`},
 		{name: "persist", call: "persist", out: "Enabled persistence mode for GPU 00000000:18:00.0.\n", wantArgs: "--persistence-mode=1 -i " + uuid + "\n"},
 		{name: "persist without nvidia-persistenced", call: "persist", noDaemon: true, wantErr: "nvidia-persistenced is not running"},
+		{name: "a reset runs to the end whatever ctx", canceled: true, wantArgs: "--gpu-reset -i " + uuid + "\n"},
+		{name: "a health check stops with ctx", call: "health", canceled: true, wantErr: "context canceled"},
 		{name: "persist refused", call: "persist", out: "Insufficient Permissions", code: 4, wantErr: "exit status 4: Insufficient Permissions"},
 	}
 	for _, tt := range tests {
@@ -65,7 +68,12 @@ func TestTool(t *testing.T) {
 			if call == nil {
 				call = tool.Reset
 			}
-			err := call(t.Context(), info)
+			ctx, cancel := context.WithCancel(t.Context())
+			if tt.canceled {
+				cancel()
+			}
+			defer cancel()
+			err := call(ctx, info)
 			if tt.noDaemon {
 				require.ErrorIs(t, err, errors.ErrUnsupported)
 				require.NoFileExists(t, log)

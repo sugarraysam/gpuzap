@@ -2,7 +2,6 @@ package drain_test
 
 import (
 	"bytes"
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,7 +15,6 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
-	"k8s.io/apimachinery/pkg/labels"
 
 	"github.com/sugarraysam/gpuzap/drain"
 	"github.com/sugarraysam/gpuzap/gpu"
@@ -701,121 +699,6 @@ func TestResetRunsExemptFromTheCordon(t *testing.T) {
 	require.NoError(t, e.helper().Reset(t.Context(), e.gpus("gpu3"), drain.ResetOptions{}))
 	require.Equal(t, []bool{true, true}, seen, "reset and health check run exempt")
 	require.False(t, host.exempt, "the exemption is released")
-}
-
-// stuckContainers is a host whose containers ignore a stop.
-type stuckContainers struct{ fakehost.Host }
-
-func (stuckContainers) StopContainer(context.Context, string, time.Duration) error { return nil }
-
-// hungReset is a host whose resets run until ctx is done, the way a hung
-// nvidia-smi is killed by exec.CommandContext.
-type hungReset struct{ fakehost.Host }
-
-func (h hungReset) Devices(ctx context.Context) ([]gpu.Device, error) {
-	all, err := h.Host.Devices(ctx)
-	for i, d := range all {
-		all[i] = hungDevice{d}
-	}
-	return all, err
-}
-
-type hungDevice struct{ gpu.Device }
-
-func (hungDevice) Reset(ctx context.Context) error {
-	<-ctx.Done()
-	return ctx.Err()
-}
-
-// honorsCtx is a host whose cordon and unit calls fail once ctx is done, as
-// the real BPF map and D-Bus calls do; the emulator ignores ctx.
-type honorsCtx struct{ gpu.Host }
-
-func (h honorsCtx) Cordon(ctx context.Context, f gpu.DeviceFile, lease time.Duration) error {
-	return errors.Join(ctx.Err(), h.Host.Cordon(ctx, f, lease))
-}
-
-func (h honorsCtx) Uncordon(ctx context.Context, f gpu.DeviceFile) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return h.Host.Uncordon(ctx, f)
-}
-
-func (h honorsCtx) StartUnit(ctx context.Context, name string) error {
-	if err := ctx.Err(); err != nil {
-		return err
-	}
-	return h.Host.StartUnit(ctx, name)
-}
-
-func TestInterrupted(t *testing.T) {
-	tests := []struct {
-		name         string
-		host         func(fakehost.Host) gpu.Host
-		drained      bool
-		lease        time.Duration
-		run          func(ctx context.Context, h drain.Helper, gpus []gpu.Device) error
-		wantErr      string
-		wantCordoned []string
-	}{
-		{
-			name:         "an interrupted drain leaves the GPU cordoned",
-			host:         func(h fakehost.Host) gpu.Host { return stuckContainers{h} },
-			run:          func(ctx context.Context, h drain.Helper, g []gpu.Device) error { return h.Drain(ctx, g, false) },
-			wantErr:      "interrupted waiting for gpu3",
-			wantCordoned: []string{"/dev/nvidia3"},
-		},
-		{
-			name:    "an interrupted reset leaves the GPU cordoned",
-			host:    func(h fakehost.Host) gpu.Host { return hungReset{h} },
-			drained: true,
-			run: func(ctx context.Context, h drain.Helper, g []gpu.Device) error {
-				return h.Reset(ctx, g, drain.ResetOptions{})
-			},
-			wantErr:      "reset gpu3: context canceled",
-			wantCordoned: []string{"/dev/nvidia3"},
-		},
-		{
-			name: "a reset with a drain interrupted in the drain reopens the GPU",
-			host: func(h fakehost.Host) gpu.Host { return stuckContainers{h} },
-			run: func(ctx context.Context, h drain.Helper, g []gpu.Device) error {
-				return h.Reset(ctx, g, drain.ResetOptions{Drain: true})
-			},
-			wantErr: "interrupted waiting for gpu3",
-		},
-		{
-			name: "a reset with a drain interrupted in the reset leaves the GPU cordoned",
-			host: func(h fakehost.Host) gpu.Host { return hungReset{h} },
-			// Long enough that a late renewal under -race cannot lapse it before the reset.
-			lease: time.Second,
-			run: func(ctx context.Context, h drain.Helper, g []gpu.Device) error {
-				return h.Reset(ctx, g, drain.ResetOptions{Drain: true})
-			},
-			wantErr:      "reset gpu3: context canceled",
-			wantCordoned: []string{"/dev/nvidia3"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			e := newEmulator(t)
-			e.runPod(pod("ml", "trainer-0", "trainer"), "gpu3")
-			e.view = honorsCtx{tt.host(e.host)}
-			h := e.helper()
-			h.Pods = drain.PodPolicy{Evict: labels.Everything()}
-			h.Lease = cmp.Or(tt.lease, 30*time.Millisecond)
-			if tt.drained {
-				require.NoError(t, h.Drain(t.Context(), e.gpus("gpu3"), false))
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			time.AfterFunc(100*time.Millisecond, cancel)
-
-			require.ErrorContains(t, tt.run(ctx, h, e.gpus("gpu3")), tt.wantErr)
-			time.Sleep(2 * h.Lease)
-			require.Equal(t, tt.wantCordoned, e.cordoned(), "a cordon left behind is permanent, not leased")
-		})
-	}
 }
 
 func TestObserver(t *testing.T) {
