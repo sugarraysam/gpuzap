@@ -94,6 +94,26 @@ func TestPodScenario(t *testing.T) {
 	})
 }
 
+func TestResetDrainScenario(t *testing.T) {
+	run(t, []step{
+		{args: "emulator init --gpus 4", want: []string{"emulating 4 x h100"}},
+		{args: "emulator hold gpu2 --pod ml/trainer-0/trainer", want: []string{"pid 1002 holds gpu2"}},
+		{args: "reset gpu2 --evict-pods all", wantErr: "--evict-pods needs --drain", wantCode: cli.ErrorUsage},
+		{args: "reset gpu2 --drain", wantErr: "cannot drain: gpu2 held by pid 1002 (python) in pod ml/trainer-0 container trainer", wantCode: cli.ErrorRefused},
+		{args: "get gpus", want: []string{"gpu2   Ready    "}},
+		{args: "reset gpu2 --drain --evict-pods all --dry-run", want: []string{`pod=ml/trainer-0 container=trainer dry_run=true`, `msg="would reset" gpus=[gpu2] dry_run=true`}},
+		{args: "get gpus", want: []string{"gpu2   Ready    "}},
+		{args: "reset gpu2 --drain --evict-pods all", want: []string{
+			"msg=cordoned gpu=gpu2", "msg=drained gpu=gpu2", "msg=reset gpus=[gpu2]", "msg=uncordoned gpu=gpu2",
+			" phases.lock=", " phases.cordon=", " phases.drain=", " phases.reset=", " phases.health=", " phases.uncordon=",
+		}},
+		{args: "get gpus", want: []string{"gpu2   Ready    "}},
+		{args: "emulator fault gpu1 --broken", want: []string{"gpu1 faulted"}},
+		{args: "reset gpu1 --drain", wantErr: "gpu1 unhealthy after reset: emulated fault", wantCode: cli.ErrorReset},
+		{args: "get gpus", want: []string{"gpu1   NotReady(emulated fault),Cordoned"}},
+	})
+}
+
 func TestDriverContainerScenario(t *testing.T) {
 	const driver = "--pod gpu-operator/nvidia-driver-daemonset-x/nvidia-driver"
 	run(t, []step{

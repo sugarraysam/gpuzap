@@ -125,6 +125,63 @@ func TestReset(t *testing.T) {
 		require.Empty(t, gpuzap.ExemptCgroups(t), "no run is left exempt from the cordon")
 	})
 
+	t.Run("reset --drain", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			health     string
+			hold       bool
+			args       []string
+			wantCode   int
+			wantOut    string
+			wantReset  []int
+			wantStatus string
+		}{
+			{
+				name:       "drains, resets and reopens the GPU",
+				args:       []string{"--drain"},
+				wantOut:    "msg=uncordoned gpu=gpu0",
+				wantReset:  []int{0},
+				wantStatus: "Ready",
+			},
+			{
+				name:       "a refused drain reopens the GPU and resets nothing",
+				hold:       true,
+				args:       []string{"--drain"},
+				wantCode:   3,
+				wantOut:    "cannot drain",
+				wantStatus: "Ready",
+			},
+			{
+				name:       "a reset that fails leaves the GPU cordoned",
+				health:     "fail-reset",
+				args:       []string{"--drain"},
+				wantCode:   4,
+				wantStatus: "Ready,Cordoned",
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				system.Restore(t)
+				t.Cleanup(func() { fakenvidia.SetHealth(t, 0, "ok") })
+				if tt.health != "" {
+					fakenvidia.SetHealth(t, 0, tt.health)
+				}
+				if tt.hold {
+					system.HoldIn(t, "trainer.service", "/dev/nvidia0")
+				}
+				before := fakenvidia.ResetCounts(t)
+
+				out, err := gpuzap.Run(t, append([]string{"reset", "gpu0"}, tt.args...)...)
+				require.Equal(t, tt.wantCode, gpuzap.ExitCode(t, err), out)
+				require.Contains(t, out, tt.wantOut)
+				fakenvidia.RequireResetOnly(t, before, tt.wantReset...)
+				require.Equal(t, tt.wantStatus, gpuzap.Status(t, "gpu0"))
+				require.True(t, system.Active("nvidia-persistenced.service"), "a reset leaves persistenced running")
+				require.Equal(t, tt.wantStatus == "Ready", system.Active("nvidia-dcgm.service"), "DCGM is back once no GPU is cordoned")
+			})
+		}
+	})
+
 	t.Run("drain all, reset all, uncordon all", func(t *testing.T) {
 		system.Restore(t)
 		gpuzap.MustRun(t, "drain", "all")

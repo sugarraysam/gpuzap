@@ -66,6 +66,16 @@ func TestKernelModule(t *testing.T) {
 			fakenvidia.RequireResetOnly(t, before, 0)
 			require.Equal(t, "Y", system.ReadTrim(t, modeset))
 		})
+		t.Run("reset --drain leaves nvidia_drm loaded", func(t *testing.T) {
+			loadNvidiaDRM(t)
+			before := fakenvidia.ResetCounts(t)
+			out, err := gpuzap.Run(t, "reset", "gpu0", "--drain")
+			require.Equal(t, 0, gpuzap.ExitCode(t, err), out)
+			require.NotContains(t, out, "unloading kernel module")
+			fakenvidia.RequireResetOnly(t, before, 0)
+			require.Equal(t, "Y", system.ReadTrim(t, modeset))
+			require.Equal(t, "Ready", gpuzap.Status(t, "gpu0"))
+		})
 		return
 	}
 
@@ -95,6 +105,64 @@ func TestKernelModule(t *testing.T) {
 		gpuzap.MustRun(t, "uncordon", "gpu0")
 		require.Equal(t, "Y", system.ReadTrim(t, modeset), "nvidia_drm is back with modeset on")
 		require.NoFileExists(t, "/run/gpuzap/modules/nvidia_drm")
+	})
+	t.Run("reset --drain", func(t *testing.T) {
+		tests := []struct {
+			name       string
+			health     string
+			args       []string
+			wantCode   int
+			wantOut    string
+			wantReset  []int
+			wantLoaded bool
+			wantStatus string
+		}{
+			{
+				name:       "refuses nvidia_drm's hold and reopens the GPU",
+				wantCode:   3,
+				wantOut:    "--unload-modules",
+				wantLoaded: true,
+				wantStatus: "Ready",
+			},
+			{
+				name:       "with --unload-modules, unloads nvidia_drm, resets and loads it again",
+				args:       []string{"--unload-modules"},
+				wantOut:    `msg="unloading kernel module" module=nvidia_drm`,
+				wantReset:  []int{0},
+				wantLoaded: true,
+				wantStatus: "Ready",
+			},
+			{
+				name:       "a failed reset keeps nvidia_drm out while the GPU stays cordoned",
+				health:     "fail-reset",
+				args:       []string{"--unload-modules"},
+				wantCode:   4,
+				wantStatus: "Ready,Cordoned",
+			},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				loadNvidiaDRM(t)
+				t.Cleanup(func() { fakenvidia.SetHealth(t, 0, "ok") })
+				if tt.health != "" {
+					fakenvidia.SetHealth(t, 0, tt.health)
+				}
+				before := fakenvidia.ResetCounts(t)
+
+				out, err := gpuzap.Run(t, append([]string{"reset", "gpu0", "--drain"}, tt.args...)...)
+				require.Equal(t, tt.wantCode, gpuzap.ExitCode(t, err), out)
+				require.Contains(t, out, tt.wantOut)
+				fakenvidia.RequireResetOnly(t, before, tt.wantReset...)
+				require.Equal(t, tt.wantStatus, gpuzap.Status(t, "gpu0"))
+				if tt.wantLoaded {
+					require.Equal(t, "Y", system.ReadTrim(t, modeset), "nvidia_drm is loaded with modeset on")
+					require.NoFileExists(t, "/run/gpuzap/modules/nvidia_drm")
+				} else {
+					require.NoFileExists(t, modeset, "nvidia_drm stays out until the last uncordon")
+					require.FileExists(t, "/run/gpuzap/modules/nvidia_drm")
+				}
+			})
+		}
 	})
 	t.Run("a reset GPU gets the last DRM nodes when the last uncordon loads nvidia_drm again", func(t *testing.T) {
 		loadNvidiaDRM(t)
