@@ -1,0 +1,114 @@
+{
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "integer",
+      "const": 1
+    },
+    "units": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "description": "the systemd units a drain stopped"
+    },
+    "pods": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string",
+            "description": "the container's name in the pod"
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "grace_period": {
+            "type": "integer",
+            "description": "nanoseconds the container gets to stop, then SIGKILL"
+          },
+          "held": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "the device files the container held when stopped"
+          }
+        },
+        "required": [
+          "namespace",
+          "name",
+          "container"
+        ],
+        "additionalProperties": false
+      },
+      "description": "the pod containers a drain stopped"
+    },
+    "modules": {
+      "type": [
+        "null",
+        "array"
+      ],
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "params": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "its parameters when unloaded, as name=value"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "description": "the kernel modules a drain unloaded"
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/sugarraysam/gpuzap/main/schema/state.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "required": [
+    "version"
+  ],
+  "additionalProperties": false
+}

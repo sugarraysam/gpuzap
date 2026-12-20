@@ -1,31 +1,32 @@
 // Package units stops and starts systemd units over D-Bus. It records each
-// unit it stops under Dir and starts only those, so it never starts a unit
-// someone else stopped.
+// unit it stops in gpuzap's state file and starts only those, so it never
+// starts a unit someone else stopped.
 package units
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
-	"os"
-	"path/filepath"
+	"slices"
 
 	"github.com/coreos/go-systemd/v22/dbus"
 	godbus "github.com/godbus/dbus/v5"
+
+	"github.com/sugarraysam/gpuzap/internal/schema"
+	"github.com/sugarraysam/gpuzap/internal/state"
 )
 
-// DefaultDir is on tmpfs, so a reboot, which starts every unit anyway,
-// forgets what gpuzap stopped.
-const DefaultDir = "/run/gpuzap/stopped"
-
 type Manager struct {
-	// Dir holds one file per unit gpuzap stopped; empty means DefaultDir.
-	Dir string
+	// StateFile records the units gpuzap stopped; empty means
+	// /run/gpuzap/state.json.
+	StateFile string
 }
 
-func (m Manager) record(name string) string { return filepath.Join(cmp.Or(m.Dir, DefaultDir), name) }
+func (m Manager) state() state.File { return state.File{Path: m.StateFile} }
+
+func isUnit(name string) func(schema.Unit) bool {
+	return func(u schema.Unit) bool { return u.Name == name }
+}
 
 func (m Manager) StopUnit(ctx context.Context, name string) error {
 	conn, err := dbus.NewSystemConnectionContext(ctx)
@@ -37,24 +38,29 @@ func (m Manager) StopUnit(ctx context.Context, name string) error {
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	if state, _ := prop.Value.Value().(string); state != "active" && state != "activating" && state != "reloading" {
+	if active, _ := prop.Value.Value().(string); active != "active" && active != "activating" && active != "reloading" {
 		return nil
 	}
 	// Recorded before the stop, so a gpuzap killed mid-stop still starts it again.
-	if err := os.MkdirAll(cmp.Or(m.Dir, DefaultDir), 0o750); err != nil {
-		return err
-	}
-	if err := os.WriteFile(m.record(name), nil, 0o600); err != nil {
+	err = m.state().Update(func(s *schema.State) error {
+		if !slices.ContainsFunc(s.Units, isUnit(name)) {
+			s.Units = append(s.Units, schema.Unit{Name: name})
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	return run(ctx, conn, name, (*dbus.Conn).StopUnitContext)
 }
 
 func (m Manager) StartUnit(ctx context.Context, name string) error {
-	if _, err := os.Stat(m.record(name)); errors.Is(err, fs.ErrNotExist) {
-		return nil
-	} else if err != nil {
+	s, err := m.state().Read()
+	if err != nil {
 		return err
+	}
+	if !slices.ContainsFunc(s.Units, isUnit(name)) {
+		return nil
 	}
 	conn, err := dbus.NewSystemConnectionContext(ctx)
 	if err != nil {
@@ -69,7 +75,10 @@ func (m Manager) StartUnit(ctx context.Context, name string) error {
 	if err := run(ctx, conn, name, (*dbus.Conn).StartUnitContext); err != nil {
 		return err
 	}
-	return os.Remove(m.record(name))
+	return m.state().Update(func(s *schema.State) error {
+		s.Units = slices.DeleteFunc(s.Units, isUnit(name))
+		return nil
+	})
 }
 
 func notLoaded(err error) bool {

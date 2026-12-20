@@ -16,6 +16,7 @@ import (
 	"github.com/sugarraysam/gpuzap/e2e/internal/lib/gpuzap"
 	"github.com/sugarraysam/gpuzap/e2e/internal/lib/profile"
 	"github.com/sugarraysam/gpuzap/e2e/internal/lib/system"
+	"github.com/sugarraysam/gpuzap/internal/schema"
 )
 
 const modeset = "/sys/module/nvidia_drm/parameters/modeset"
@@ -98,13 +99,13 @@ func TestKernelModule(t *testing.T) {
 		out := gpuzap.MustRun(t, "drain", "gpu0", "--unload-modules")
 		require.Contains(t, out, `msg="unloading kernel module" module=nvidia_drm`)
 		require.NoFileExists(t, modeset, "the drain unloads nvidia_drm")
-		require.FileExists(t, "/run/gpuzap/modules/nvidia_drm")
+		require.True(t, unloadedByGpuzap(t), "gpuzap records the unload")
 		before := fakenvidia.ResetCounts(t)
 		gpuzap.MustRun(t, "reset", "gpu0")
 		fakenvidia.RequireResetOnly(t, before, 0)
 		gpuzap.MustRun(t, "uncordon", "gpu0")
 		require.Equal(t, "Y", system.ReadTrim(t, modeset), "nvidia_drm is back with modeset on")
-		require.NoFileExists(t, "/run/gpuzap/modules/nvidia_drm")
+		require.NoFileExists(t, gpuzap.StateFile, "nothing left to record")
 	})
 	t.Run("reset --drain", func(t *testing.T) {
 		tests := []struct {
@@ -156,10 +157,10 @@ func TestKernelModule(t *testing.T) {
 				require.Equal(t, tt.wantStatus, gpuzap.Status(t, "gpu0"))
 				if tt.wantLoaded {
 					require.Equal(t, "Y", system.ReadTrim(t, modeset), "nvidia_drm is loaded with modeset on")
-					require.NoFileExists(t, "/run/gpuzap/modules/nvidia_drm")
+					require.NoFileExists(t, gpuzap.StateFile, "nothing left to record")
 				} else {
 					require.NoFileExists(t, modeset, "nvidia_drm stays out until the last uncordon")
-					require.FileExists(t, "/run/gpuzap/modules/nvidia_drm")
+					require.True(t, unloadedByGpuzap(t), "gpuzap records the unload")
 				}
 			})
 		}
@@ -207,4 +208,9 @@ func cardOrder(t *testing.T, addr map[string]string) []string {
 	}
 	slices.SortFunc(order, func(a, b string) int { return number(a) - number(b) })
 	return order
+}
+
+func unloadedByGpuzap(t *testing.T) bool {
+	t.Helper()
+	return slices.ContainsFunc(gpuzap.State(t).Modules, func(m schema.Module) bool { return m.Name == "nvidia_drm" })
 }

@@ -14,6 +14,7 @@ import (
 	"github.com/sugarraysam/gpuzap/e2e/internal/lib/gpuzap"
 	"github.com/sugarraysam/gpuzap/e2e/internal/lib/profile"
 	"github.com/sugarraysam/gpuzap/e2e/internal/lib/system"
+	"github.com/sugarraysam/gpuzap/internal/schema"
 )
 
 func TestHostDaemons(t *testing.T) {
@@ -58,9 +59,11 @@ func TestHostDaemons(t *testing.T) {
 		gpuzap.MustRun(t, "uncordon", "gpu0")
 		require.False(t, system.Active("nvidia-dcgm.service"))
 		require.Equal(t, "Ready,Cordoned", gpuzap.Status(t, "gpu1"))
+		require.Contains(t, gpuzap.State(t).Units, schema.Unit{Name: "nvidia-dcgm.service"})
 
 		gpuzap.MustRun(t, "uncordon", "gpu1")
 		system.EventuallyDCGMHolds(t, profile.Get().GPUNames()...)
+		require.NoFileExists(t, gpuzap.StateFile, "the last uncordon leaves no state")
 	})
 
 	t.Run("persistenced restarted under a cordon opens the GPU again at uncordon", func(t *testing.T) {

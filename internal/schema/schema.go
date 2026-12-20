@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"time"
 
 	"github.com/google/jsonschema-go/jsonschema"
 )
@@ -64,11 +65,41 @@ type Gate struct {
 	Source  string `json:"source" jsonschema:"a public link to the code or docs that show it"`
 }
 
+// State is what gpuzap stopped and starts again at the last uncordon, kept
+// in /run/gpuzap/state.json, on tmpfs.
+type State struct {
+	Version Version      `json:"version"`
+	Units   []Unit       `json:"units,omitempty" jsonschema:"the systemd units a drain stopped"`
+	Pods    []EvictedPod `json:"pods,omitempty" jsonschema:"the pod containers a drain stopped"`
+	Modules []Module     `json:"modules,omitempty" jsonschema:"the kernel modules a drain unloaded"`
+}
+
+// Version is the State format; a gpuzap refuses a version it does not know.
+type Version int
+
+const StateVersion Version = 1
+
+type Unit struct {
+	Name string `json:"name"`
+}
+
+type EvictedPod struct {
+	Pod
+	GracePeriod time.Duration `json:"grace_period,omitempty" jsonschema:"nanoseconds the container gets to stop, then SIGKILL"`
+	Held        []string      `json:"held,omitempty" jsonschema:"the device files the container held when stopped"`
+}
+
+type Module struct {
+	Name   string   `json:"name"`
+	Params []string `json:"params,omitempty" jsonschema:"its parameters when unloaded, as name=value"`
+}
+
 // Documents maps each schema's file name to the Go type of its document.
 var Documents = map[string]reflect.Type{
 	"gpus.schema.json":    reflect.TypeFor[[]GPU](),
 	"holders.schema.json": reflect.TypeFor[[]Holder](),
 	"host.schema.json":    reflect.TypeFor[Host](),
+	"state.schema.json":   reflect.TypeFor[State](),
 }
 
 // For returns the JSON Schema of the document named name.
@@ -77,7 +108,10 @@ func For(name string) (*jsonschema.Schema, error) {
 	if !ok {
 		return nil, fmt.Errorf("no schema %q", name)
 	}
-	s, err := jsonschema.ForType(t, &jsonschema.ForOptions{})
+	var version any = int(StateVersion)
+	s, err := jsonschema.ForType(t, &jsonschema.ForOptions{TypeSchemas: map[reflect.Type]*jsonschema.Schema{
+		reflect.TypeFor[Version](): {Type: "integer", Const: &version},
+	}})
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", name, err)
 	}

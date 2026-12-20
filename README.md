@@ -93,8 +93,8 @@ gpuzap get host --json | jq -r '.driver.version'
 gpuzap drain gpu3 --json 2> >(jq -c 'select(.level == "ERROR")')
 ```
 
-Each `get --json` document has a JSON Schema in [`schema/`](schema),
-generated from the Go types that print it.
+Each `get --json` document, and the state file below, has a JSON Schema in
+[`schema/`](schema), generated from the Go types that write it.
 
 `all` stands for every GPU, and a GPU can be named by its name, UUID or PCI
 address. `gpuN` is `/dev/nvidiaN`, which need not be nvidia-smi's index N (PCI
@@ -265,10 +265,8 @@ serves every GPU of the node. Before running it on a production node:
 | Path | Holds |
 |---|---|
 | `/sys/fs/bpf/gpuzap` | The cordon program and its maps, pinned while a GPU is cordoned or a process exempt. The last uncordon unpins them and leaves the empty directory, which the runs lock to load and unload them. |
-| `/run/gpuzap/lock` | The host lock, an empty file. It stays: removed while a run waits on it, a new run would lock a new file beside it. |
-| `/run/gpuzap/stopped` | The units a drain stopped, until the last uncordon, which leaves the empty directory. |
-| `/run/gpuzap/evicted` | The pod containers a drain stopped, until the last uncordon, which leaves the empty directory. |
-| `/run/gpuzap/modules` | The kernel modules a drain unloaded, with their parameters, until the last uncordon, which leaves the empty directory. |
+| `/run/gpuzap/lock` | The host lock, an empty file. It stays: removed while a run waits on it, a new run would lock a new file beside it. The state file is no lock for the same reason: each write replaces it. |
+| `/run/gpuzap/state.json` | The units, pod containers and kernel modules a drain stopped, so the last uncordon starts those and nothing else ([schema](schema/state.schema.json)). Written before each stop, and removed once it holds nothing. |
 
 All of it is on bpffs or tmpfs, and a reboot clears it.
 
@@ -291,7 +289,7 @@ Every package outside `internal/` is public API and follows semver once tagged
 | [`linux/units`](linux/units) | `gpu.UnitManager`: systemd over D-Bus. |
 | [`linux/containers`](linux/containers) | A `Runtime` interface for the node's Kubernetes container runtime: which pod a holder's container belongs to, and `StopContainer`. Implemented for [containerd](linux/containers/containerd) and [CRI-O](linux/containers/crio) over CRI. |
 | [`linux/lock`](linux/lock) | `gpu.Locker`: an flock on `/run/gpuzap/lock`, so two runs never overlap. |
-| [`linux/modules`](linux/modules) | `gpu.ModuleManager`: unloads a kernel module and loads it again with its parameters, recorded under `/run/gpuzap/modules`. |
+| [`linux/modules`](linux/modules) | `gpu.ModuleManager`: unloads a kernel module and loads it again with its parameters, recorded in `/run/gpuzap/state.json`. |
 | [`vendors/nvidia`](vendors/nvidia) | `New()` returns a `gpu.Host` that lists GPUs from the driver's procfs files and resets HGX Hopper with `nvidia-smi` ([assumptions](vendors/nvidia/ASSUMPTIONS.md)). |
 | [`vendors/amd`](vendors/amd) | `New()` returns that vendor's `gpu.Host`; device discovery is not written yet. |
 

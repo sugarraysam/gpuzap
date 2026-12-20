@@ -8,6 +8,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/sugarraysam/gpuzap/internal/schema"
 	"github.com/sugarraysam/gpuzap/linux/modules"
 )
 
@@ -32,9 +33,9 @@ func (k *fakeKernel) module(t *testing.T, name, refcnt string, holders []string,
 	}
 }
 
-func (k *fakeKernel) unloader(dir string) modules.Unloader {
+func (k *fakeKernel) unloader(stateFile string) modules.Unloader {
 	return modules.Unloader{
-		Dir:       dir,
+		StateFile: stateFile,
 		SysModule: k.sys,
 		Unload: func(name string) error {
 			k.unloaded = append(k.unloaded, name)
@@ -67,14 +68,14 @@ func TestUnloadThenLoad(t *testing.T) {
 			if !tt.absent {
 				k.module(t, "nvidia_drm", tt.refcnt, tt.holders, map[string]string{"modeset": "Y", "fbdev": "Y"})
 			}
-			u := k.unloader(filepath.Join(t.TempDir(), "modules"))
+			u := k.unloader(filepath.Join(t.TempDir(), "run", "state.json"))
 
 			err := u.UnloadModule(t.Context(), "nvidia_drm")
 			if tt.wantErr != "" {
 				require.EqualError(t, err, tt.wantErr)
 				require.ErrorIs(t, err, modules.ErrInUse)
 				require.Empty(t, k.unloaded)
-				require.NoFileExists(t, filepath.Join(u.Dir, "nvidia_drm"))
+				require.NoFileExists(t, u.StateFile)
 				return
 			}
 			require.NoError(t, err)
@@ -85,11 +86,14 @@ func TestUnloadThenLoad(t *testing.T) {
 				return
 			}
 			require.Equal(t, []string{"nvidia_drm"}, k.unloaded)
-			require.FileExists(t, filepath.Join(u.Dir, "nvidia_drm"))
+			data, err := os.ReadFile(u.StateFile)
+			require.NoError(t, err)
+			require.NoError(t, schema.Validate("state.schema.json", data))
+			require.JSONEq(t, `{"version":1,"modules":[{"name":"nvidia_drm","params":["fbdev=Y","modeset=Y"]}]}`, string(data))
 
 			require.NoError(t, u.LoadModule(t.Context(), "nvidia_drm"))
 			require.Equal(t, tt.wantParams, k.loaded["nvidia_drm"])
-			require.NoFileExists(t, filepath.Join(u.Dir, "nvidia_drm"))
+			require.NoFileExists(t, u.StateFile, "an empty state leaves no file")
 			require.NoError(t, u.LoadModule(t.Context(), "nvidia_drm"))
 			require.Len(t, k.loaded, 1)
 		})
@@ -99,11 +103,11 @@ func TestUnloadThenLoad(t *testing.T) {
 func TestLoadForgetsAModuleSomeoneElseLoaded(t *testing.T) {
 	k := &fakeKernel{sys: t.TempDir(), loaded: map[string][]string{}}
 	k.module(t, "nvidia_drm", "0", nil, nil)
-	u := k.unloader(t.TempDir())
+	u := k.unloader(filepath.Join(t.TempDir(), "state.json"))
 	require.NoError(t, u.UnloadModule(t.Context(), "nvidia_drm"))
 	k.module(t, "nvidia_drm", "0", nil, nil)
 
 	require.NoError(t, u.LoadModule(t.Context(), "nvidia_drm"))
 	require.Empty(t, k.loaded)
-	require.NoFileExists(t, filepath.Join(u.Dir, "nvidia_drm"))
+	require.NoFileExists(t, u.StateFile)
 }
