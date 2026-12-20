@@ -4,6 +4,14 @@ Notable changes to gpuzap, newest first. Versions follow
 [Semantic Versioning](https://semver.org); before v1.0.0 a minor version may
 break the public API.
 
+## [0.1.0-alpha.4] - 2026-12-20
+
+### Added
+
+- release: one make release command does PR, merge, tag and publish ([#132](https://github.com/sugarraysam/gpuzap/pull/132))
+- schema: JSON Schemas for get --json, from its Go types ([#133](https://github.com/sugarraysam/gpuzap/pull/133))
+- state: one /run/gpuzap/state.json replaces stopped/, evicted/ and modules/ ([#134](https://github.com/sugarraysam/gpuzap/pull/134))
+
 ## [0.1.0-alpha.3] - 2026-12-20
 
 ### Added
