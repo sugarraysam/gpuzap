@@ -15,6 +15,7 @@ import (
 
 	"github.com/sugarraysam/gpuzap/internal/cli"
 	"github.com/sugarraysam/gpuzap/internal/fakehost"
+	"github.com/sugarraysam/gpuzap/internal/schema"
 )
 
 type step struct {
@@ -302,6 +303,7 @@ func TestJSON(t *testing.T) {
 		args    string
 		into    any
 		want    any
+		schema  string
 		wantLog []map[string]any
 		wantErr string
 	}{
@@ -310,16 +312,18 @@ func TestJSON(t *testing.T) {
 			wantLog: []map[string]any{{"level": "INFO", "msg": "cordoned", "gpu": "gpu0"}},
 		},
 		{
-			args: "get gpus --json",
-			into: &[]map[string]any{},
+			args:   "get gpus --json",
+			schema: "gpus.schema.json",
+			into:   &[]map[string]any{},
 			want: &[]map[string]any{
 				{"name": "gpu0", "uuid": "GPU-d64dbec7-9f79-444f-4a37-177ddb37b314", "model": "H100 SXM5 80GB", "pci_address": "0000:01:00.0", "reset_group": "0000:01:00.0", "device": "/dev/nvidia0", "ready": true, "cordoned": true},
 				{"name": "gpu1", "uuid": "GPU-2d72d83a-c8c8-0fa5-6921-dc0421b95c56", "model": "H100 SXM5 80GB", "pci_address": "0000:02:00.0", "reset_group": "0000:02:00.0", "device": "/dev/nvidia1", "ready": true, "cordoned": false},
 			},
 		},
 		{
-			args: "get holders gpu1 --json --evict-pods app=trainer",
-			into: &[]map[string]any{},
+			args:   "get holders gpu1 --json --evict-pods app=trainer",
+			schema: "holders.schema.json",
+			into:   &[]map[string]any{},
 			want: &[]map[string]any{
 				{"gpu": "gpu1", "pid": float64(1000), "command": "nvidia-persistenced", "unit": "nvidia-persistenced.service", "on_drain": "keep"},
 				{"gpu": "gpu1", "pid": float64(1001), "command": "nv-hostengine", "unit": "nvidia-dcgm.service", "on_drain": "evict"},
@@ -334,8 +338,9 @@ func TestJSON(t *testing.T) {
 			},
 		},
 		{
-			args: "get host --json",
-			into: &map[string]any{},
+			args:   "get host --json",
+			schema: "host.schema.json",
+			into:   &map[string]any{},
 			want: &map[string]any{"kernel": "6.12.94", "driver": map[string]any{"name": "nvidia", "version": "580.159.03", "gates": []any{map[string]any{
 				"name": "nvidia-drm's hold is reset-aware", "since": "595.44.02", "applies": false,
 				"source": "https://github.com/NVIDIA/open-gpu-kernel-modules/blob/2c7bfb47060233bda7c37c8065c0ddcac0d3da05/src/nvidia-modeset/kapi/src/nvkms-kapi.c#L948",
@@ -358,6 +363,7 @@ func TestJSON(t *testing.T) {
 			if tt.into != nil {
 				require.NoError(t, json.Unmarshal([]byte(stdout), tt.into), stdout)
 				require.Equal(t, tt.want, tt.into)
+				require.NoError(t, schema.Validate(tt.schema, []byte(stdout)))
 			}
 			var records []map[string]any
 			for line := range strings.Lines(stderr) {
