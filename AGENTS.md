@@ -41,9 +41,13 @@ every asset is up, and nothing changes after. A bad release is fixed by
 the next version, never by retagging.
 
 ```bash
-make release-pr VERSION=v0.1.0-alpha   # or patch, minor, major, auto
-make tag VERSION=v0.1.0-alpha          # after that PR merges: git tag -s, push
+make release VERSION=v0.1.0-alpha      # or patch, minor, major, auto
 ```
+
+`make release` opens the CHANGELOG PR, enables auto-merge (it merges once
+`ci ok` and `api ok` pass), signs and pushes the tag on `main`, and waits
+for `release.yml` to publish. `make release-pr` and `make tag` run the two
+steps by hand, when you want to edit the CHANGELOG section before merging.
 
 ## Rules
 
