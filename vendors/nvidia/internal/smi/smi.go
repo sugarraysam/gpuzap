@@ -25,9 +25,10 @@ type Tool struct {
 }
 
 // Reset resets the GPU. The driver refuses while any process other than
-// nvidia-persistenced holds it.
+// nvidia-persistenced holds it. Cancelling ctx does not stop a reset.
 func (t Tool) Reset(ctx context.Context, info gpu.DeviceInfo) error {
-	_, err := t.run(ctx, "--gpu-reset", "-i", id(info))
+	// Killed midway, the reset leaves the GPU in the driver's drain state (ASSUMPTIONS.md N21).
+	_, err := t.run(context.WithoutCancel(ctx), "--gpu-reset", "-i", id(info))
 	return err
 }
 

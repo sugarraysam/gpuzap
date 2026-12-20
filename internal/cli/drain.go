@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"os"
+	"os/signal"
 	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/sys/unix"
 
 	"github.com/sugarraysam/gpuzap/drain"
 	"github.com/sugarraysam/gpuzap/gpu"
@@ -19,6 +22,7 @@ type run struct {
 }
 
 // onGPUs takes the host lock, selects the GPUs args name and runs op on them.
+// Once it holds the lock, SIGINT, SIGTERM and SIGHUP no longer stop gpuzap.
 func onGPUs(o *options, cmd *cobra.Command, args []string, r run, op gpuOp) error {
 	h, err := o.helper(cmd, r.timeout)
 	if err != nil {
@@ -38,7 +42,11 @@ func onGPUs(o *options, cmd *cobra.Command, args []string, r run, op gpuOp) erro
 	if r.dryRun {
 		err = selected(h)
 	} else {
-		err = h.WithLock(cmd.Context(), selected)
+		err = h.WithLock(cmd.Context(), func(h drain.Helper) error {
+			// A reset stopped midway leaves its GPU unusable (vendors/nvidia ASSUMPTIONS.md N21).
+			signal.Ignore(os.Interrupt, unix.SIGTERM, unix.SIGHUP)
+			return selected(h)
+		})
 	}
 	return classify(t.failed, err)
 }

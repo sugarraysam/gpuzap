@@ -3,10 +3,17 @@
 package host
 
 import (
+	"bufio"
+	"errors"
+	"os"
+	"os/exec"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 
 	"github.com/sugarraysam/gpuzap/e2e/internal/lib/fakenvidia"
 	"github.com/sugarraysam/gpuzap/e2e/internal/lib/gpuzap"
@@ -180,6 +187,62 @@ func TestReset(t *testing.T) {
 				require.Equal(t, tt.wantStatus == "Ready", system.Active("nvidia-dcgm.service"), "DCGM is back once no GPU is cordoned")
 			})
 		}
+	})
+
+	t.Run("a signal does not stop a reset --drain midway", func(t *testing.T) {
+		tests := []struct {
+			name  string
+			sig   unix.Signal
+			group bool
+		}{
+			{name: "SIGTERM to gpuzap, as systemctl stop sends with KillMode=mixed", sig: unix.SIGTERM},
+			{name: "SIGTERM to every process, as systemctl stop sends by default", sig: unix.SIGTERM, group: true},
+			{name: "SIGINT to every process, as Ctrl-C in a terminal", sig: unix.SIGINT, group: true},
+			{name: "SIGHUP to every process, as a closed terminal", sig: unix.SIGHUP, group: true},
+		}
+		for _, tt := range tests {
+			t.Run(tt.name, func(t *testing.T) {
+				system.Restore(t)
+				fakenvidia.SlowResets(t, 3*time.Second)
+				before := fakenvidia.ResetCounts(t)
+
+				run := gpuzap.Start(t, "reset", "gpu0", "--drain")
+				require.Eventually(t, func() bool { return len(fakenvidia.Draining(t)) > 0 }, time.Minute, 50*time.Millisecond, "the reset starts")
+				run.Signal(t, tt.sig, tt.group)
+				out, err := run.Wait(t)
+				require.NoError(t, err, out)
+				require.Contains(t, out, "msg=uncordoned gpu=gpu0")
+				require.Empty(t, fakenvidia.Draining(t), "no GPU is left draining")
+				fakenvidia.RequireResetOnly(t, before, 0)
+				require.Equal(t, "Ready", gpuzap.Status(t, "gpu0"))
+				require.True(t, system.Active("nvidia-dcgm.service"), "DCGM is back once no GPU is cordoned")
+			})
+		}
+	})
+
+	t.Run("a signal while waiting for the host lock stops the run, which changed nothing", func(t *testing.T) {
+		system.Restore(t)
+		require.NoError(t, os.MkdirAll("/run/gpuzap", 0o750))
+		lock, err := os.OpenFile("/run/gpuzap/lock", os.O_RDWR|os.O_CREATE, 0o600)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = lock.Close() })
+		require.NoError(t, unix.Flock(int(lock.Fd()), unix.LOCK_EX))
+		before := fakenvidia.ResetCounts(t)
+
+		cmd := exec.Command("gpuzap", "reset", "gpu0", "--drain")
+		stderr, err := cmd.StderrPipe()
+		require.NoError(t, err)
+		require.NoError(t, cmd.Start())
+		line, err := bufio.NewReader(stderr).ReadString('\n')
+		require.NoError(t, err)
+		require.Contains(t, line, `msg="waiting for another gpuzap run`)
+		require.NoError(t, cmd.Process.Signal(unix.SIGTERM))
+		exit, ok := errors.AsType[*exec.ExitError](cmd.Wait())
+		require.True(t, ok)
+		require.Equal(t, unix.SIGTERM, exit.Sys().(syscall.WaitStatus).Signal())
+		fakenvidia.RequireResetOnly(t, before)
+		require.Equal(t, "Ready", gpuzap.Status(t, "gpu0"))
+		require.True(t, system.Active("nvidia-dcgm.service"))
 	})
 
 	t.Run("drain all, reset all, uncordon all", func(t *testing.T) {

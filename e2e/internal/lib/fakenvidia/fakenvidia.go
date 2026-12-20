@@ -1,16 +1,20 @@
 //go:build e2e
 
 // Package fakenvidia reads and sets the test controls of the fake NVIDIA
-// driver, roles/fake_nvidia's kernel module, under /proc/fake_nvidia/<minor>.
+// driver, roles/fake_nvidia's kernel module, under /proc/fake_nvidia/<minor>,
+// and of its nvidia-smi shim.
 package fakenvidia
 
 import (
+	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -66,4 +70,34 @@ func Cards(t *testing.T) map[string]string {
 		}
 	}
 	return cards
+}
+
+// smiState is where the nvidia-smi shim keeps its own test controls (E25).
+const smiState = "/run/fake-nvidia-smi"
+
+// SlowResets makes every reset hold its GPU in the drain state for d, until
+// the test ends; the cleanup also clears the drain state a killed reset left.
+func SlowResets(t *testing.T, d time.Duration) {
+	t.Helper()
+	require.NoError(t, os.MkdirAll(smiState, 0o755))
+	require.NoError(t, os.WriteFile(smiState+"/reset-seconds", []byte(strconv.FormatFloat(d.Seconds(), 'f', -1, 64)), 0o644))
+	t.Cleanup(func() {
+		require.NoError(t, os.Remove(smiState+"/reset-seconds"))
+		require.NoError(t, os.RemoveAll(smiState+"/draining"))
+	})
+}
+
+// Draining lists the PCI addresses of the GPUs in the drain state: being
+// reset, or left there by a reset that was killed.
+func Draining(t require.TestingT) []string {
+	entries, err := os.ReadDir(smiState + "/draining")
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil
+	}
+	require.NoError(t, err)
+	var bdfs []string
+	for _, e := range entries {
+		bdfs = append(bdfs, e.Name())
+	}
+	return bdfs
 }

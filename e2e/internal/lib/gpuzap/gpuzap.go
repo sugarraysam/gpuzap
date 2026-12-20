@@ -10,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -21,6 +22,48 @@ func Run(t *testing.T, args ...string) (string, error) {
 	out, err := exec.Command("gpuzap", args...).CombinedOutput()
 	t.Logf("gpuzap %s\n%s", strings.Join(args, " "), out)
 	return string(out), err
+}
+
+// Started is a gpuzap that Start left running.
+type Started struct {
+	cmd  *exec.Cmd
+	out  strings.Builder
+	args []string
+}
+
+// Start starts gpuzap with args in a process group of its own, so a test can
+// signal the group as a terminal or systemd would.
+func Start(t *testing.T, args ...string) *Started {
+	t.Helper()
+	s := &Started{cmd: exec.Command("gpuzap", args...), args: args}
+	s.cmd.Stdout, s.cmd.Stderr = &s.out, &s.out
+	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	require.NoError(t, s.cmd.Start())
+	t.Cleanup(func() {
+		if s.cmd.ProcessState == nil {
+			_ = s.cmd.Process.Kill()
+			_ = s.cmd.Wait()
+		}
+	})
+	return s
+}
+
+// Signal sends sig to gpuzap alone, or to its whole process group.
+func (s *Started) Signal(t *testing.T, sig syscall.Signal, group bool) {
+	t.Helper()
+	pid := s.cmd.Process.Pid
+	if group {
+		pid = -pid
+	}
+	require.NoError(t, syscall.Kill(pid, sig))
+}
+
+// Wait waits for gpuzap to exit and returns what Run would.
+func (s *Started) Wait(t *testing.T) (string, error) {
+	t.Helper()
+	err := s.cmd.Wait()
+	t.Logf("gpuzap %s\n%s", strings.Join(s.args, " "), s.out.String())
+	return s.out.String(), err
 }
 
 // ExitCode is the status a Run that returned err exited with.
