@@ -1,10 +1,9 @@
 // Package modules unloads kernel modules and loads them again with the
-// parameters they had. It records each module it unloads under Dir and loads
-// only those, so it never loads a module someone else removed.
+// parameters they had. It records each module it unloads in gpuzap's state
+// file and loads only those, so it never loads a module someone else removed.
 package modules
 
 import (
-	"bufio"
 	"cmp"
 	"context"
 	"errors"
@@ -13,14 +12,13 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 
-	"github.com/google/renameio/v2"
+	"github.com/sugarraysam/gpuzap/internal/schema"
+	"github.com/sugarraysam/gpuzap/internal/state"
 )
-
-// DefaultDir is on tmpfs: a reboot loads every module anyway.
-const DefaultDir = "/run/gpuzap/modules"
 
 const sysModule = "/sys/module"
 
@@ -28,9 +26,9 @@ const sysModule = "/sys/module"
 var ErrInUse = errors.New("in use")
 
 type Unloader struct {
-	// Dir holds one file per module gpuzap unloaded, with its parameters;
-	// empty means DefaultDir.
-	Dir string
+	// StateFile records the modules gpuzap unloaded, with their parameters;
+	// empty means /run/gpuzap/state.json.
+	StateFile string
 	// SysModule is /sys/module; empty means the host's.
 	SysModule string
 	// Unload and Load override the syscall and modprobe, for tests.
@@ -38,7 +36,18 @@ type Unloader struct {
 	Load   func(ctx context.Context, name string, params []string) error
 }
 
-func (m Unloader) record(name string) string { return filepath.Join(cmp.Or(m.Dir, DefaultDir), name) }
+func (m Unloader) state() state.File { return state.File{Path: m.StateFile} }
+
+func isModule(name string) func(schema.Module) bool {
+	return func(m schema.Module) bool { return m.Name == name }
+}
+
+func (m Unloader) forget(name string) error {
+	return m.state().Update(func(s *schema.State) error {
+		s.Modules = slices.DeleteFunc(s.Modules, isModule(name))
+		return nil
+	})
+}
 
 func (m Unloader) sys(name string, elem ...string) string {
 	return filepath.Join(append([]string{cmp.Or(m.SysModule, sysModule), name}, elem...)...)
@@ -56,10 +65,11 @@ func (m Unloader) UnloadModule(_ context.Context, name string) error {
 		return err
 	}
 	// Recorded before the unload, so a gpuzap killed mid-unload still loads it again.
-	if err := os.MkdirAll(cmp.Or(m.Dir, DefaultDir), 0o750); err != nil {
-		return err
-	}
-	if err := renameio.WriteFile(m.record(name), []byte(strings.Join(params, "\n")), 0o600); err != nil {
+	err = m.state().Update(func(s *schema.State) error {
+		s.Modules = append(slices.DeleteFunc(s.Modules, isModule(name)), schema.Module{Name: name, Params: params})
+		return nil
+	})
+	if err != nil {
 		return err
 	}
 	unload := m.Unload
@@ -67,7 +77,7 @@ func (m Unloader) UnloadModule(_ context.Context, name string) error {
 		unload = deleteModule
 	}
 	if err := unload(name); err != nil {
-		return errors.Join(fmt.Errorf("unload %s: %w", name, err), os.Remove(m.record(name)))
+		return errors.Join(fmt.Errorf("unload %s: %w", name, err), m.forget(name))
 	}
 	return nil
 }
@@ -124,23 +134,15 @@ func (m Unloader) params(name string) ([]string, error) {
 }
 
 func (m Unloader) LoadModule(ctx context.Context, name string) error {
-	f, err := os.Open(m.record(name))
-	if errors.Is(err, fs.ErrNotExist) {
-		return nil
-	}
+	s, err := m.state().Read()
 	if err != nil {
 		return err
 	}
-	var params []string
-	scan := bufio.NewScanner(f)
-	for scan.Scan() {
-		if line := strings.TrimSpace(scan.Text()); line != "" {
-			params = append(params, line)
-		}
+	i := slices.IndexFunc(s.Modules, isModule(name))
+	if i < 0 {
+		return nil
 	}
-	if err := errors.Join(scan.Err(), f.Close()); err != nil {
-		return err
-	}
+	params := s.Modules[i].Params
 	if _, err := os.Stat(m.sys(name)); errors.Is(err, fs.ErrNotExist) {
 		load := m.Load
 		if load == nil {
@@ -150,7 +152,7 @@ func (m Unloader) LoadModule(ctx context.Context, name string) error {
 			return fmt.Errorf("load %s: %w", name, err)
 		}
 	}
-	return os.Remove(m.record(name))
+	return m.forget(name)
 }
 
 func modprobe(ctx context.Context, name string, params []string) error {

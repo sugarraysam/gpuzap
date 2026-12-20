@@ -14,7 +14,7 @@ import (
 )
 
 func TestStartUnitLeavesUnitsGpuzapDidNotStop(t *testing.T) {
-	m := units.Manager{Dir: t.TempDir()}
+	m := units.Manager{StateFile: filepath.Join(t.TempDir(), "state.json")}
 	require.NoError(t, m.StartUnit(t.Context(), "operator-stopped.service"), "no record, so no D-Bus call")
 }
 
@@ -41,18 +41,20 @@ func TestStopUnit(t *testing.T) {
 	systemctl("start", unit)
 	require.Equal(t, "active", activeState(t, unit))
 
-	m := units.Manager{Dir: t.TempDir()}
+	m := units.Manager{StateFile: filepath.Join(t.TempDir(), "state.json")}
 	require.NoError(t, m.StopUnit(ctx, unit))
 	require.NotEqual(t, "active", activeState(t, unit))
-	require.FileExists(t, filepath.Join(m.Dir, unit))
+	data, err := os.ReadFile(m.StateFile)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"version":1,"units":[{"name":"`+unit+`"}]}`, string(data))
 
 	require.NoError(t, m.StartUnit(ctx, unit))
 	require.Equal(t, "active", activeState(t, unit))
-	require.NoFileExists(t, filepath.Join(m.Dir, unit))
+	require.NoFileExists(t, m.StateFile)
 
 	systemctl("stop", unit)
 	require.NoError(t, m.StopUnit(ctx, unit), "a stopped unit is not recorded")
-	require.NoFileExists(t, filepath.Join(m.Dir, unit))
+	require.NoFileExists(t, m.StateFile)
 	require.NoError(t, m.StartUnit(ctx, unit))
 	require.NotEqual(t, "active", activeState(t, unit), "a unit stopped by someone else stays stopped")
 }

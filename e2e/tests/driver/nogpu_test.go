@@ -34,7 +34,7 @@ func TestNoGPU(t *testing.T) {
 			require.Contains(t, out, tt.wantErr)
 		})
 	}
-	for _, path := range []string{"/sys/fs/bpf/gpuzap", "/run/gpuzap/stopped"} {
+	for _, path := range []string{"/sys/fs/bpf/gpuzap", gpuzap.StateFile} {
 		_, err := os.Stat(path)
 		require.ErrorIs(t, err, os.ErrNotExist, "gpuzap left %s behind", path)
 	}

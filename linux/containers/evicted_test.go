@@ -3,13 +3,16 @@ package containers_test
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 
 	"github.com/sugarraysam/gpuzap/gpu"
+	"github.com/sugarraysam/gpuzap/internal/schema"
 	"github.com/sugarraysam/gpuzap/linux/containers"
 )
 
@@ -87,7 +90,7 @@ func TestEvicted(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			e := containers.Evicted{Dir: t.TempDir()}
+			e := containers.Evicted{StateFile: filepath.Join(t.TempDir(), "state.json")}
 			if tt.held != nil {
 				e.Held = func(_ context.Context, id string) ([]string, error) { return tt.held[id], nil }
 			}
@@ -114,9 +117,14 @@ func TestEvicted(t *testing.T) {
 				names = append(names, p.Name)
 			}
 			require.Equal(t, tt.wantPods, names)
-			entries, err := os.ReadDir(e.Dir)
-			require.NoError(t, err)
-			require.Equal(t, tt.wantRecorded, len(entries) == 1)
+			data, err := os.ReadFile(e.StateFile)
+			if !tt.wantRecorded {
+				require.ErrorIs(t, err, fs.ErrNotExist, "an empty state leaves no file")
+			} else {
+				require.NoError(t, err)
+				require.NoError(t, schema.Validate("state.schema.json", data))
+				require.Contains(t, string(data), `"uid": "uid-1"`)
+			}
 
 			r.stopped = map[string]time.Duration{}
 			if !tt.wantRecorded {

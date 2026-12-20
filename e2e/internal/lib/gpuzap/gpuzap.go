@@ -7,6 +7,8 @@ package gpuzap
 import (
 	"encoding/json"
 	"errors"
+	"io/fs"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
@@ -14,6 +16,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+
+	"github.com/sugarraysam/gpuzap/internal/schema"
 )
 
 // Run runs gpuzap with args and returns its combined output.
@@ -164,4 +168,21 @@ func ExemptCgroups(t *testing.T) []string {
 	dirs, err := filepath.Glob("/sys/fs/cgroup/gpuzap-exempt-*")
 	require.NoError(t, err)
 	return dirs
+}
+
+// StateFile is where gpuzap records what a drain stopped.
+const StateFile = "/run/gpuzap/state.json"
+
+// State reads StateFile, checked against its schema; empty when there is none.
+func State(t *testing.T) schema.State {
+	t.Helper()
+	var s schema.State
+	data, err := os.ReadFile(StateFile)
+	if errors.Is(err, fs.ErrNotExist) {
+		return s
+	}
+	require.NoError(t, err)
+	require.NoError(t, schema.Validate("state.schema.json", data), string(data))
+	require.NoError(t, json.Unmarshal(data, &s))
+	return s
 }
