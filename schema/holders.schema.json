@@ -1,0 +1,79 @@
+{
+  "type": [
+    "null",
+    "array"
+  ],
+  "items": {
+    "type": "object",
+    "properties": {
+      "gpu": {
+        "type": "string"
+      },
+      "pid": {
+        "type": "integer"
+      },
+      "command": {
+        "type": "string"
+      },
+      "unit": {
+        "type": "string",
+        "description": "the systemd unit of the process"
+      },
+      "container": {
+        "type": "string",
+        "description": "the container ID of the process"
+      },
+      "pod": {
+        "type": [
+          "null",
+          "object"
+        ],
+        "properties": {
+          "namespace": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "uid": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string",
+            "description": "the container's name in the pod"
+          },
+          "labels": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "namespace",
+          "name",
+          "container"
+        ],
+        "additionalProperties": false
+      },
+      "module": {
+        "type": "string",
+        "description": "a kernel module that holds the GPU, with no process"
+      },
+      "note": {
+        "type": "string"
+      },
+      "on_drain": {
+        "type": "string",
+        "description": "what a drain does with it: keep, evict or block"
+      }
+    },
+    "required": [
+      "gpu",
+      "on_drain"
+    ],
+    "additionalProperties": false
+  },
+  "$id": "https://raw.githubusercontent.com/sugarraysam/gpuzap/main/schema/holders.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

@@ -14,6 +14,7 @@ import (
 
 	"github.com/sugarraysam/gpuzap/drain"
 	"github.com/sugarraysam/gpuzap/gpu"
+	"github.com/sugarraysam/gpuzap/internal/schema"
 )
 
 func newGet(o *options) *cobra.Command {
@@ -75,10 +76,10 @@ func getGPUs(o *options, cmd *cobra.Command, h drain.Helper) (err error) {
 		wg.Go(func() { health[i] = d.Health(ctx) })
 	}
 	wg.Wait()
-	rows := make([]gpuView, len(devices))
+	rows := make([]schema.GPU, len(devices))
 	for i, d := range devices {
 		info := d.Info()
-		rows[i] = gpuView{
+		rows[i] = schema.GPU{
 			Name: info.Name, UUID: info.UUID, Model: info.Model, PCIAddress: info.PCIAddress,
 			ResetGroup: info.ResetGroup, Device: info.File.Path, Ready: health[i] == nil, Cordoned: cordoned[i],
 		}
@@ -127,14 +128,14 @@ func getHolders(o *options, cmd *cobra.Command, h drain.Helper, args []string) e
 		return err
 	}
 	if o.json {
-		rows := make([]holderView, len(holders))
+		rows := make([]schema.Holder, len(holders))
 		for i, holder := range holders {
-			rows[i] = holderView{
+			rows[i] = schema.Holder{
 				GPU: byPath[holder.Path].Name, PID: holder.PID, Command: holder.Command, Unit: holder.Unit,
 				Container: holder.Container, Module: holder.Module, Note: holder.Note, OnDrain: string(h.Classify(holder)),
 			}
 			if p := holder.Pod; p != nil {
-				rows[i].Pod = &podView{Namespace: p.Namespace, Name: p.Name, UID: p.UID, Container: p.Container, Labels: p.Labels}
+				rows[i].Pod = &schema.Pod{Namespace: p.Namespace, Name: p.Name, UID: p.UID, Container: p.Container, Labels: p.Labels}
 			}
 		}
 		return writeJSON(cmd.OutOrStdout(), rows)
@@ -157,9 +158,9 @@ func getHolders(o *options, cmd *cobra.Command, h drain.Helper, args []string) e
 func getHost(o *options, cmd *cobra.Command, h drain.Helper) error {
 	info, inspectErr := h.Host.Inspect(cmd.Context())
 	if o.json {
-		v := hostView{Kernel: info.Kernel, Driver: driverView{Name: info.Driver.Name, Version: info.Driver.Version, Gates: []gateView{}}}
+		v := schema.Host{Kernel: info.Kernel, Driver: schema.Driver{Name: info.Driver.Name, Version: info.Driver.Version, Gates: []schema.Gate{}}}
 		for _, g := range info.Driver.Gates {
-			v.Driver.Gates = append(v.Driver.Gates, gateView{Name: g.Name, Since: g.Since, Applies: g.Applies, Source: g.Source})
+			v.Driver.Gates = append(v.Driver.Gates, schema.Gate{Name: g.Name, Since: g.Since, Applies: g.Applies, Source: g.Source})
 		}
 		return errors.Join(writeJSON(cmd.OutOrStdout(), v), inspectErr)
 	}

@@ -1,0 +1,56 @@
+{
+  "type": [
+    "null",
+    "array"
+  ],
+  "items": {
+    "type": "object",
+    "properties": {
+      "name": {
+        "type": "string",
+        "description": "gpuN for /dev/nvidiaN, which need not be the vendor tool's index N"
+      },
+      "uuid": {
+        "type": "string"
+      },
+      "model": {
+        "type": "string"
+      },
+      "pci_address": {
+        "type": "string"
+      },
+      "reset_group": {
+        "type": "string",
+        "description": "the GPUs that reset together share it"
+      },
+      "device": {
+        "type": "string",
+        "description": "the device file"
+      },
+      "ready": {
+        "type": "boolean",
+        "description": "the health check passed"
+      },
+      "health": {
+        "type": "string",
+        "description": "why the health check failed"
+      },
+      "cordoned": {
+        "type": "boolean"
+      }
+    },
+    "required": [
+      "name",
+      "uuid",
+      "model",
+      "pci_address",
+      "reset_group",
+      "device",
+      "ready",
+      "cordoned"
+    ],
+    "additionalProperties": false
+  },
+  "$id": "https://raw.githubusercontent.com/sugarraysam/gpuzap/main/schema/gpus.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

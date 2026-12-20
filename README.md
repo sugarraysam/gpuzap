@@ -93,6 +93,9 @@ gpuzap get host --json | jq -r '.driver.version'
 gpuzap drain gpu3 --json 2> >(jq -c 'select(.level == "ERROR")')
 ```
 
+Each `get --json` document has a JSON Schema in [`schema/`](schema),
+generated from the Go types that print it.
+
 `all` stands for every GPU, and a GPU can be named by its name, UUID or PCI
 address. `gpuN` is `/dev/nvidiaN`, which need not be nvidia-smi's index N (PCI
 order): a script names GPUs by UUID or PCI address. The `nvidia` backend lists

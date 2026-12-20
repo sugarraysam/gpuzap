@@ -1,0 +1,66 @@
+{
+  "type": "object",
+  "properties": {
+    "kernel": {
+      "type": "string",
+      "description": "the release, as uname -r prints it"
+    },
+    "driver": {
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "gates": {
+          "type": [
+            "null",
+            "array"
+          ],
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": {
+                "type": "string"
+              },
+              "since": {
+                "type": "string",
+                "description": "the driver or kernel version the behaviour starts at"
+              },
+              "applies": {
+                "type": "boolean",
+                "description": "this host runs that version or later"
+              },
+              "source": {
+                "type": "string",
+                "description": "a public link to the code or docs that show it"
+              }
+            },
+            "required": [
+              "name",
+              "since",
+              "applies",
+              "source"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "name",
+        "version",
+        "gates"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "$id": "https://raw.githubusercontent.com/sugarraysam/gpuzap/main/schema/host.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "required": [
+    "kernel",
+    "driver"
+  ],
+  "additionalProperties": false
+}
