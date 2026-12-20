@@ -36,16 +36,20 @@ export CLIFF_IMAGE := orhunp/git-cliff:2.14.2@sha256:1e696a381a1b0366bb6ccbb6bd4
 changelog: ## Print the CHANGELOG.md section the next release would add (needs docker)
 	sh hack/release.sh preview auto
 
+.PHONY: release
+release: ## Release VERSION (vX.Y.Z[-pre], patch, minor, major or auto): CHANGELOG PR, auto-merge, signed tag, publish
+	sh hack/release.sh release $(VERSION)
+
 .PHONY: release-pr
-release-pr: ## Open the PR that adds VERSION (vX.Y.Z[-pre], patch, minor, major or auto) to CHANGELOG.md
+release-pr: ## Open only the PR that adds VERSION to CHANGELOG.md
 	sh hack/release.sh pr $(VERSION)
 
 .PHONY: tag
 tag: ## Sign and push tag VERSION on origin/main, once its release PR is merged; CI publishes it
 	sh hack/release.sh tag $(VERSION)
 
-.PHONY: release
-release: ## Publish the tagged HEAD as a signed GitHub release (CI: release.yml)
+.PHONY: publish
+publish: ## Publish the tagged HEAD as a signed GitHub release (CI: release.yml)
 	$(GORELEASER) release --clean --release-notes=$(RELEASE_NOTES)
 
 .PHONY: test
