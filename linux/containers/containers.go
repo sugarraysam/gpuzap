@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/sugarraysam/gpuzap/gpu"
 	"github.com/sugarraysam/gpuzap/linux/containers/containerd"
@@ -19,22 +20,40 @@ var (
 // k3sSocket is the containerd k3s and RKE2 embed: https://github.com/k3s-io/k3s/blob/bd06c36787743a1c805f7b8dcc216d4daac6bb08/pkg/agent/run_linux.go#L15
 const k3sSocket = "/run/k3s/containerd/containerd.sock"
 
-// Detect returns the runtime whose socket exists, containerd first, or nil
-// on a host that runs no Kubernetes.
+// Detect returns the runtime whose socket exists, or nil on a host that runs
+// no Kubernetes. On a node with more than one, every call of the Runtime it
+// returns fails: gpuzap cannot tell which one runs the kubelet's pods.
 func Detect() Runtime { return detect(exists) }
 
 func detect(exists func(string) bool) Runtime {
+	var found []string
+	for _, s := range []string{containerd.Socket, k3sSocket, crio.Socket} {
+		if exists(s) {
+			found = append(found, s)
+		}
+	}
 	switch {
-	case exists(containerd.Socket):
-		return containerd.New(containerd.Socket)
-	case exists(k3sSocket):
-		return containerd.New(k3sSocket)
-	case exists(crio.Socket):
+	case len(found) == 0:
+		return nil
+	case len(found) > 1:
+		return several(found)
+	case found[0] == crio.Socket:
 		return crio.New(crio.Socket)
 	default:
-		return nil
+		return containerd.New(found[0])
 	}
 }
+
+// several is a node with more than one container runtime.
+type several []string
+
+func (s several) err() error {
+	return fmt.Errorf("this node runs more than one container runtime (%s): gpuzap needs exactly one", strings.Join(s, ", "))
+}
+
+func (s several) Pods(context.Context) (map[string]gpu.Pod, error) { return nil, s.err() }
+
+func (s several) StopContainer(context.Context, string, time.Duration) error { return s.err() }
 
 func exists(path string) bool {
 	_, err := os.Stat(path)

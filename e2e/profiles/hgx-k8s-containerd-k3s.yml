@@ -1,5 +1,6 @@
 ---
-# hgx-k8s with containerd where k3s and RKE2 run their embedded one.
+# hgx-k8s with containerd where k3s and RKE2 run their embedded one, and a
+# second containerd at containerd's own address that a test starts.
 profile:
   vendor: nvidia
   gpus: 8

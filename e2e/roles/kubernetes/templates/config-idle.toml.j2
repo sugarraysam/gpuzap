@@ -1,0 +1,7 @@
+# A containerd the kubelet does not use, at containerd's own address (e2e/ASSUMPTIONS.md E24).
+version = 3
+root = "/var/lib/containerd-idle"
+state = "/run/containerd-idle"
+
+[grpc]
+  address = "{{ kubernetes_runtime_spec.idle_socket }}"
