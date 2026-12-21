@@ -37,16 +37,12 @@ changelog: ## Print the CHANGELOG.md section the next release would add (needs d
 	sh hack/release.sh preview auto
 
 .PHONY: release
-release: ## Release VERSION (vX.Y.Z[-pre], patch, minor, major or auto): CHANGELOG PR, auto-merge, signed tag, publish
+release: ## Release VERSION (vX.Y.Z[-pre], patch, minor, major or auto): CHANGELOG PR, auto-merge, signed tag, publish; rerun resumes
 	sh hack/release.sh release $(VERSION)
 
 .PHONY: release-pr
-release-pr: ## Open only the PR that adds VERSION to CHANGELOG.md
+release-pr: ## Open only the CHANGELOG PR for VERSION, to edit it before make release
 	sh hack/release.sh pr $(VERSION)
-
-.PHONY: tag
-tag: ## Sign and push tag VERSION on origin/main, once its release PR is merged; CI publishes it
-	sh hack/release.sh tag $(VERSION)
 
 .PHONY: publish
 publish: ## Publish the tagged HEAD as a signed GitHub release (CI: release.yml)
