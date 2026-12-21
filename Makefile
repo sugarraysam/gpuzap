@@ -21,7 +21,8 @@ build-emulator: ## Build bin/gpuzap-emulator: the CLI plus the fakehost emulator
 	CGO_ENABLED=0 $(GO) build -tags emulator -trimpath -ldflags '$(LDFLAGS)' -o bin/gpuzap-emulator ./cmd/gpuzap
 
 .PHONY: build-linux
-build-linux: ## Cross-build static linux/amd64 and linux/arm64 binaries into dist/
+# Cross-build static linux/amd64 and linux/arm64 binaries into dist/
+build-linux:
 	for arch in amd64 arm64; do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -trimpath -ldflags '$(LDFLAGS)' -o dist/gpuzap-linux-$$arch ./cmd/gpuzap || exit 1; \
 	done
@@ -37,19 +38,12 @@ changelog: ## Print the CHANGELOG.md section the next release would add (needs d
 	sh hack/release.sh preview auto
 
 .PHONY: release
-release: ## Release VERSION (vX.Y.Z[-pre], patch, minor, major or auto): CHANGELOG PR, auto-merge, signed tag, publish
+release: ## Release VERSION (vX.Y.Z[-pre], patch, minor, major or auto): CHANGELOG PR, auto-merge, signed tag, publish; rerun resumes
 	sh hack/release.sh release $(VERSION)
 
-.PHONY: release-pr
-release-pr: ## Open only the PR that adds VERSION to CHANGELOG.md
-	sh hack/release.sh pr $(VERSION)
-
-.PHONY: tag
-tag: ## Sign and push tag VERSION on origin/main, once its release PR is merged; CI publishes it
-	sh hack/release.sh tag $(VERSION)
-
 .PHONY: publish
-publish: ## Publish the tagged HEAD as a signed GitHub release (CI: release.yml)
+# Publish the tagged HEAD as a signed GitHub release (CI: release.yml)
+publish:
 	$(GORELEASER) release --clean --release-notes=$(RELEASE_NOTES)
 
 .PHONY: test
@@ -72,11 +66,13 @@ E2E_SCENARIOS ?= $(notdir $(patsubst %/,%,$(dir $(wildcard e2e/molecule/*/molecu
 E2E_JOBS      ?= 2
 
 .PHONY: e2e-scenarios
-e2e-scenarios: ## Print the e2e scenarios, one per e2e/molecule/<scenario>/molecule.yml
+# Print the e2e scenarios, one per e2e/molecule/<scenario>/molecule.yml
+e2e-scenarios:
 	@echo $(E2E_SCENARIOS)
 
 .PHONY: e2e-build
-e2e-build: build-linux ## Cross-build the e2e test binaries, one per layer of e2e/tests, into dist/ (with E2E_COVER set, gpuzap is built with -cover)
+# Cross-build the e2e test binaries, one per layer of e2e/tests, into dist/ (with E2E_COVER set, gpuzap is built with -cover)
+e2e-build: build-linux
 	for arch in amd64 arm64; do \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) test -c -tags e2e -o dist/e2e-linux-$$arch/ ./e2e/tests/... || exit 1; \
 		CGO_ENABLED=0 GOOS=linux GOARCH=$$arch $(GO) build -trimpath -o dist/gpu-hold-linux-$$arch ./e2e/internal/gpuhold || exit 1; \
@@ -104,7 +100,8 @@ cover: ## Measure what unit, kernel and e2e tests cover, alone and together, int
 	sh hack/cover-report.sh $(COVER_DIR)
 
 .PHONY: cover-unit
-cover-unit: ## Unit tests' coverage, with and without the emulator tag, into COVER_DIR/{unit,emulator} (in $(BPF_IMAGE) off Linux)
+# Unit tests' coverage, with and without the emulator tag, into COVER_DIR/{unit,emulator} (in $(BPF_IMAGE) off Linux)
+cover-unit:
 ifeq ($(HOST_GOOS),linux)
 	sh hack/cover-unit.sh $(COVER_DIR) '$(COVER_PKGS)'
 else
@@ -114,16 +111,19 @@ else
 endif
 
 .PHONY: cover-kernel
-cover-kernel: ## The linux/ root tests' coverage in the test-kernel VMs into COVER_DIR/kernel (KERNELS)
+# The linux/ root tests' coverage in the test-kernel VMs into COVER_DIR/kernel (KERNELS)
+cover-kernel:
 	for k in $(KERNELS); do COVER_DIR=$(abspath $(COVER_DIR))/kernel COVER_PKGS='$(COVER_PKGS)' sh hack/test-vm.sh $$k ./linux/... || exit 1; done
 
 .PHONY: cover-e2e
-cover-e2e: ## The e2e scenarios' coverage, gpuzap built with -cover, into COVER_DIR/e2e (E2E_SCENARIOS)
+# The e2e scenarios' coverage, gpuzap built with -cover, into COVER_DIR/e2e (E2E_SCENARIOS)
+cover-e2e:
 	$(MAKE) e2e E2E_COVER=$(abspath $(COVER_DIR))/e2e
 	for f in $(COVER_DIR)/e2e/*.tgz; do mkdir -p "$${f%.tgz}" && tar -xzf "$$f" -C "$${f%.tgz}" && rm "$$f"; done
 
 .PHONY: cover-report
-cover-report: ## Print COVER_DIR's coverage per package, per tier, as Markdown; write cover.out, cover.html, index.html and coverage.json
+# Print COVER_DIR's coverage per package, per tier, as Markdown; write cover.out, cover.html, index.html and coverage.json
+cover-report:
 	sh hack/cover-report.sh $(COVER_DIR)
 
 # Apple clang has no BPF target, so go generate runs in a pinned Go image with
@@ -135,7 +135,8 @@ generate: ## Compile the eBPF C programs: go generate ./... in $(BPF_IMAGE)
 	docker run --rm -v "$(CURDIR):/src" -w /src $(BPF_IMAGE) sh hack/generate-bpf.sh
 
 .PHONY: check-generate
-check-generate: generate ## Fail if the committed eBPF objects are stale
+# Fail if the committed eBPF objects are stale
+check-generate: generate
 	git diff --exit-code -- '*_bpfel.go' '*_bpfel.o'
 
 .PHONY: fmt
@@ -180,7 +181,8 @@ tidy: ## Tidy go.mod in the main and tools modules
 	$(GO) -C tools mod tidy
 
 .PHONY: check-tidy
-check-tidy: ## Fail if go.mod or go.sum need tidying
+# Fail if go.mod or go.sum need tidying
+check-tidy:
 	$(GO) mod tidy -diff
 	$(GO) -C tools mod tidy -diff
 

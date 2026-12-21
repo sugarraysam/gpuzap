@@ -1,8 +1,7 @@
 #!/bin/sh
 # Cuts a gpuzap release:
-#   release.sh release VERSION  open the CHANGELOG PR, auto-merge it, sign and push the tag, wait for publish
-#   release.sh pr      VERSION  open only the PR that adds VERSION's section to CHANGELOG.md
-#   release.sh tag     VERSION  sign and push the tag on origin/main, once that PR is merged
+#   release.sh release VERSION  open the CHANGELOG PR, auto-merge it, sign and push the tag, wait for publish;
+#                               rerun, it resumes from the first step not yet done
 # VERSION is vX.Y.Z[-pre], or patch, minor, major or auto to bump the latest tag.
 # release.sh preview VERSION prints the section a release PR would add.
 # release.sh notes VERSION prints VERSION's CHANGELOG.md section, for CI.
@@ -64,19 +63,16 @@ open_pr() {
 	git add CHANGELOG.md
 	git commit -q -m "chore(gpuzap) release $version"
 	git push -q -u origin "release-$version"
-	body="Adds the $version section to CHANGELOG.md. Edit it here; once merged, run \`make tag VERSION=$version\`."
-	[ "$cmd" = release ] &&
-		body="Adds the $version section to CHANGELOG.md. Auto-merged and tagged by \`make release\`."
-	gh pr create --fill --body "$body"
+	gh pr create --fill --body "Adds the $version section to CHANGELOG.md. Auto-merged and tagged by \`make release\`."
 }
 
 do_tag() {
 	echo "$version" | grep -Eq "$semver" || die "$version is not vX.Y.Z[-pre]"
 	git fetch -q origin main --tags
 	git show origin/main:CHANGELOG.md | awk -v h="## [${version#v}]" 'index($0, h) == 1 { f = 1 } END { exit !f }' ||
-		die "CHANGELOG.md on origin/main has no $version section; run make release-pr first"
-	git rev-parse -q --verify "refs/tags/$version" >/dev/null && die "$version is already tagged"
-	git tag -s -m "gpuzap $version" "$version" origin/main
+		die "CHANGELOG.md on origin/main has no $version section"
+	git rev-parse -q --verify "refs/tags/$version" >/dev/null ||
+		git tag -s -m "gpuzap $version" "$version" origin/main
 	git push origin "refs/tags/$version"
 }
 
@@ -101,34 +97,56 @@ wait_publish() {
 }
 
 cmd=${1:-}
-usage="usage: release.sh release|pr|tag|preview|notes VERSION"
+usage="usage: release.sh release|preview|notes VERSION"
 [ $# -eq 2 ] || die "$usage"
 version=$2
 
-case $cmd in
-release)
-	url=$(open_pr "$version")
-	pr=${url##*/}
-	gh pr merge "$pr" --squash --auto || die "could not enable auto-merge on $url"
-	echo "release: waiting for $url to merge (Ctrl-C if a check fails; the PR stays open)" >&2
+released() {
+	gh release view "$version" --json isDraft --jq 'select(.isDraft | not) | 1' 2>/dev/null | grep -q 1
+}
+
+tagged() {
+	[ -n "$(git ls-remote origin "refs/tags/$version")" ]
+}
+
+merged() {
+	git show origin/main:CHANGELOG.md 2>/dev/null | awk -v h="## [${version#v}]" 'index($0, h) == 1 { f = 1 } END { exit !f }'
+}
+
+merge_pr() {
+	pr=$(gh pr list --head "release-$version" --state open --json number --jq '.[0].number')
+	if [ -z "$pr" ]; then
+		url=$(open_pr "$version")
+		pr=${url##*/}
+	fi
+	gh pr merge "$pr" --squash --auto || die "could not enable auto-merge on PR $pr"
+	echo "release: waiting for PR $pr to merge (Ctrl-C if a check fails, fix it, rerun)" >&2
 	while :; do
 		case $(gh pr view "$pr" --json state --jq .state) in
 		MERGED) break ;;
-		CLOSED) die "$url was closed without merging" ;;
+		CLOSED) die "PR $pr was closed without merging" ;;
 		esac
 		sleep 10
 	done
-	git push -q origin --delete "release-$version" || true
-	git switch -q main
-	git merge -q --ff-only origin/main || true
-	do_tag
+	git push -q origin --delete "release-$version" 2>/dev/null || true
+	git switch -q main 2>/dev/null || true
+	git fetch -q origin main
+	git merge -q --ff-only origin/main 2>/dev/null || true
+}
+
+case $cmd in
+release)
+	git fetch -q origin main --tags
+	version=$(resolve "$version")
+	echo "$version" | grep -Eq "$semver" || die "$version is not vX.Y.Z[-pre]"
+	if released; then
+		echo "release: $version is already published" >&2
+		gh release view "$version" --json url --jq .url
+		exit 0
+	fi
+	tagged || merged || merge_pr
+	tagged || do_tag
 	wait_publish
-	;;
-pr)
-	open_pr "$version"
-	;;
-tag)
-	do_tag
 	;;
 notes)
 	out=$(notes "$version")
