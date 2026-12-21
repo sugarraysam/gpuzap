@@ -48,8 +48,8 @@ make release VERSION=v0.1.0-alpha      # or patch, minor, major, auto
 `ci ok` and `api ok` pass), signs and pushes the tag on `main`, and waits
 for `release.yml` to publish. Rerun after any stop (a failed check, Ctrl-C)
 and it resumes from the first step not yet done: open PR, merge, tag or
-publish. To edit the CHANGELOG section first, `make release-pr`, push the
-edit to its PR, then `make release`.
+publish. To edit the CHANGELOG section, push to the release PR while it
+waits on CI.
 
 ## Rules
 

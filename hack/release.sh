@@ -2,7 +2,6 @@
 # Cuts a gpuzap release:
 #   release.sh release VERSION  open the CHANGELOG PR, auto-merge it, sign and push the tag, wait for publish;
 #                               rerun, it resumes from the first step not yet done
-#   release.sh pr      VERSION  open only the PR that adds VERSION's section to CHANGELOG.md, to edit it
 # VERSION is vX.Y.Z[-pre], or patch, minor, major or auto to bump the latest tag.
 # release.sh preview VERSION prints the section a release PR would add.
 # release.sh notes VERSION prints VERSION's CHANGELOG.md section, for CI.
@@ -64,10 +63,7 @@ open_pr() {
 	git add CHANGELOG.md
 	git commit -q -m "chore(gpuzap) release $version"
 	git push -q -u origin "release-$version"
-	body="Adds the $version section to CHANGELOG.md. Edit it here, then run \`make release VERSION=$version\`: it merges, tags and publishes."
-	[ "$cmd" = release ] &&
-		body="Adds the $version section to CHANGELOG.md. Auto-merged and tagged by \`make release\`."
-	gh pr create --fill --body "$body"
+	gh pr create --fill --body "Adds the $version section to CHANGELOG.md. Auto-merged and tagged by \`make release\`."
 }
 
 do_tag() {
@@ -101,7 +97,7 @@ wait_publish() {
 }
 
 cmd=${1:-}
-usage="usage: release.sh release|pr|preview|notes VERSION"
+usage="usage: release.sh release|preview|notes VERSION"
 [ $# -eq 2 ] || die "$usage"
 version=$2
 
@@ -151,9 +147,6 @@ release)
 	tagged || merged || merge_pr
 	tagged || do_tag
 	wait_publish
-	;;
-pr)
-	open_pr "$version"
 	;;
 notes)
 	out=$(notes "$version")
